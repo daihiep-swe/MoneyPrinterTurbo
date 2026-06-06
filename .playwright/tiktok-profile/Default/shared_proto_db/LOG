@@ -1,2 +1,3 @@
-2026/06/06-22:07:46.139 3f5206 Creating DB /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/shared_proto_db since it was missing.
-2026/06/06-22:07:46.142 3f5206 Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/shared_proto_db/MANIFEST-000001
+2026/06/06-22:38:27.866 3fe89b Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/shared_proto_db/MANIFEST-000001
+2026/06/06-22:38:27.867 3fe89b Recovering log #3
+2026/06/06-22:38:27.867 3fe89b Reusing old log /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/shared_proto_db/000003.log 

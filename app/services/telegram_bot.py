@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -92,10 +93,18 @@ class TelegramTopicBot:
     def _request(self, method: str, payload: dict | None = None, files: dict | None = None, timeout: int = 30):
         url = f"{self.api_base()}/{method}"
         response = requests.post(url, data=payload or {}, files=files, timeout=timeout)
-        response.raise_for_status()
-        data = response.json()
-        if not data.get("ok"):
-            raise RuntimeError(data)
+        try:
+            data = response.json()
+        except Exception:
+            data = {"ok": False, "description": response.text}
+
+        if not response.ok or not data.get("ok"):
+            description = data.get("description") or response.text or "unknown error"
+            error_code = data.get("error_code", response.status_code)
+            raise RuntimeError(
+                f"Telegram {method} failed, status={response.status_code}, "
+                f"error_code={error_code}, description={description}"
+            )
         return data
 
     def _delete_webhook(self):
@@ -172,7 +181,16 @@ class TelegramTopicBot:
             return result
         except Exception as exc:
             error_text = str(exc)
-            if "message is not modified" not in error_text.lower():
+            lower_error = error_text.lower()
+            harmless_errors = (
+                "message is not modified",
+                "message to edit not found",
+                "message can't be edited",
+                "message identifier is not specified",
+            )
+            if any(item in lower_error for item in harmless_errors):
+                logger.info(f"skip Telegram editMessageText: {error_text}")
+            else:
                 logger.warning(f"failed to edit Telegram message: {error_text}")
             return None
 
@@ -208,11 +226,19 @@ class TelegramTopicBot:
 
     def _topic_choice_keyboard(self, topics: list[str]) -> dict:
         keyboard = []
-        for topic in topics:
+        for index, topic in enumerate(topics, start=1):
             option_id = uuid4().hex[:12]
             self._topic_options[option_id] = topic
-            keyboard.append([{"text": topic[:60], "callback_data": f"topic:{option_id}"}])
+            keyboard.append([{"text": f"Tạo video #{index}", "callback_data": f"topic:{option_id}"}])
         return {"inline_keyboard": keyboard}
+
+    def _topic_suggestions_text(self, field: str, topics: list[str]) -> str:
+        lines = [f"Chọn một chủ đề về \"{field}\" để tạo video:", ""]
+        for index, topic in enumerate(topics, start=1):
+            lines.append(f"{index}. {topic}")
+        lines.append("")
+        lines.append("Bấm nút tương ứng bên dưới để tạo video.")
+        return "\n".join(lines)
 
     def _extract_field_from_choice_message(self, message: dict) -> str:
         text = str(message.get("text") or "")
@@ -225,24 +251,55 @@ class TelegramTopicBot:
     def _generate_topic_suggestions(self, field: str) -> list[str]:
         prompt = f"""
 Bạn là chuyên gia nghĩ ý tưởng video ngắn viral cho TikTok/Reels.
-Hãy tạo 6 chủ đề video thật hấp dẫn về lĩnh vực: {field}
+Hãy tạo đúng 5 chủ đề video thật hấp dẫn về lĩnh vực: {field}
 
 Yêu cầu:
 - Viết bằng tiếng Việt tự nhiên.
 - Mỗi chủ đề là một câu ngắn, rõ ý, có hook tò mò.
 - Phù hợp để làm video voiceover 30-60 giây.
-- Không dùng markdown, không đánh số, không hashtag.
-- Mỗi dòng chỉ chứa đúng một chủ đề.
+- Không dùng markdown, không hashtag.
+- Trả về một JSON array hợp lệ gồm đúng 5 chuỗi.
+- Không thêm chữ giải thích ngoài JSON.
+
+Ví dụ format:
+["Chủ đề 1", "Chủ đề 2", "Chủ đề 3", "Chủ đề 4", "Chủ đề 5"]
 """.strip()
         logger.info(f"generating Telegram topic suggestions with LLM: field={field!r}")
         response = llm._generate_response(prompt=prompt)
         logger.info(f"Telegram topic suggestions raw LLM response: {response[:1000]!r}")
         topics = []
-        for line in response.splitlines():
-            topic = line.strip(" -•0123456789.、\t")
-            if topic and not topic.lower().startswith("error:"):
-                topics.append(topic[:180])
-        return topics[:6]
+        try:
+            parsed = json.loads(response)
+            if isinstance(parsed, list):
+                topics = [str(item).strip() for item in parsed if str(item).strip()]
+        except Exception:
+            match = re.search(r"\[.*\]", response or "", re.DOTALL)
+            if match:
+                try:
+                    parsed = json.loads(match.group())
+                    if isinstance(parsed, list):
+                        topics = [str(item).strip() for item in parsed if str(item).strip()]
+                except Exception:
+                    topics = []
+
+        if not topics:
+            for line in response.splitlines():
+                topic = line.strip(" -•0123456789.、\t")
+                if topic and not topic.lower().startswith("error:"):
+                    topics.append(topic)
+
+        deduped = []
+        seen = set()
+        for topic in topics:
+            topic = topic[:220]
+            key = topic.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(topic)
+            if len(deduped) >= 5:
+                break
+        return deduped
 
     def _delete_message(self, chat_id: str | int, message_id: int | None):
         if not message_id:
@@ -463,7 +520,7 @@ Yêu cầu:
         self._edit_message(
             chat_id,
             message_id,
-            f"Chọn một chủ đề về \"{field}\" để tạo video:",
+            self._topic_suggestions_text(field, topics),
             reply_markup=self._topic_choice_keyboard(topics),
         )
 
@@ -605,16 +662,27 @@ Yêu cầu:
                     upload_result = playwright_uploader.playwright_uploader.upload_video(
                         video_path=video_path,
                         title=subject,
-                        description=f"{subject} #viral #shorts #fyp",
+                        description="",
+                        script=str(result.get("script") or ""),
+                        language=str(params.video_language or "vi-VN"),
                     )
                     playwright_results.append(upload_result)
                     if upload_result.get("success"):
                         logger.info(f"TikTok Playwright upload succeeded: {video_path}")
                     else:
-                        logger.warning(
-                            "TikTok Playwright upload failed: "
-                            f"{upload_result.get('error', 'unknown error')}"
+                        error_text = str(upload_result.get("error") or "unknown error")
+                        logger.warning(f"TikTok Playwright upload failed: {error_text}")
+                        links_text = "\n".join(r2_urls) if r2_urls else "Chưa có link R2."
+                        self._delete_message(chat_id, progress_message_id)
+                        self._send_message(
+                            chat_id,
+                            "Video đã tạo xong nhưng đăng TikTok thất bại.\n"
+                            f"Lỗi: {error_text[:1500]}\n"
+                            f"Task ID: {task_id}\n"
+                            f"R2:\n{links_text}\n"
+                            "Storage chưa clear để debug/upload lại.",
                         )
+                        return
 
             r2_done = len(r2_urls) == len(videos)
             tiktok_enabled = playwright_uploader.playwright_uploader.auto_upload_enabled()

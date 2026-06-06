@@ -1,2 +1,5 @@
-2026/06/06-22:07:45.399 3f5256 Creating DB /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb since it was missing.
-2026/06/06-22:07:45.404 3f5256 Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb/MANIFEST-000001
+2026/06/06-22:38:27.686 3fe8ea Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb/MANIFEST-000001
+2026/06/06-22:38:27.689 3fe8ea Recovering log #4
+2026/06/06-22:38:27.690 3fe8ea Level-0 table #7: started
+2026/06/06-22:38:27.693 3fe8ea Level-0 table #7: 78308 bytes OK
+2026/06/06-22:38:27.695 3fe8ea Delete type=0 #4

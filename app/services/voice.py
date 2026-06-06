@@ -200,6 +200,16 @@ def is_mimo_voice(voice_name: str):
     return voice_name.startswith("mimo:")
 
 
+def is_ninerouter_voice(voice_name: str):
+    """检查是否是 9Router TTS 的声音。格式: 9router:provider/model_or_voice"""
+    return voice_name.startswith("9router:")
+
+
+def parse_ninerouter_model(voice_name: str) -> str:
+    """从 voice_name 中提取 9Router /v1/audio/speech 的 model 字段。"""
+    return voice_name.split(":", 1)[1].strip()
+
+
 def is_no_voice(voice_name: str | None) -> bool:
     """
     判断用户是否明确选择了“无配音”模式。
@@ -360,6 +370,12 @@ def tts(
         else:
             logger.error(f"Invalid mimo voice name format: {voice_name}")
             return None
+    elif is_ninerouter_voice(voice_name):
+        model = parse_ninerouter_model(voice_name)
+        if model:
+            return ninerouter_tts(text, model, voice_rate, voice_file, voice_volume)
+        logger.error(f"Invalid 9Router voice name format: {voice_name}")
+        return None
     return azure_tts_v1(text, voice_name, voice_rate, voice_file)
 
 
@@ -472,6 +488,27 @@ def populate_legacy_submaker_with_full_text(
         current_offset = sentence_end
 
     return sub_maker
+
+
+def create_submaker_from_audio_duration(text: str, voice_file: str) -> SubMaker:
+    """根据已生成音频的总时长，为不返回字幕边界的 TTS 服务生成字幕时间轴。"""
+    audio_duration_seconds = 10.0
+    try:
+        audio_clip = AudioFileClip(voice_file)
+        audio_duration_seconds = float(audio_clip.duration or audio_duration_seconds)
+        audio_clip.close()
+    except Exception as e:
+        logger.warning(
+            "failed to read tts audio duration, fallback to estimated duration, "
+            f"file: {voice_file}, error: {str(e)}"
+        )
+        audio_duration_seconds = estimate_no_voice_duration(text)
+
+    return populate_legacy_submaker_with_full_text(
+        sub_maker=SubMaker(),
+        text=text,
+        audio_duration_seconds=audio_duration_seconds,
+    )
 
 
 def create_edge_tts_communicate(
@@ -716,6 +753,74 @@ def azure_tts_v1(
                         "failed to remove empty tts file: "
                         f"{voice_file}, error: {str(remove_error)}"
                     )
+    return None
+
+
+def ninerouter_tts(
+    text: str,
+    model: str,
+    voice_rate: float,
+    voice_file: str,
+    voice_volume: float = 1.0,
+) -> Union[SubMaker, None]:
+    """使用 9Router /v1/audio/speech 生成语音。"""
+    text = text.strip()
+    base_url = str(config.app.get("openai_base_url", "")).strip().rstrip("/")
+    if base_url.endswith("/v1"):
+        base_url = base_url[:-3].rstrip("/")
+    api_key = str(config.app.get("openai_api_key", "")).strip()
+    timeout = float(config.app.get("ninerouter_tts_timeout", 120) or 120)
+
+    if not base_url:
+        logger.error("OpenAI-compatible base URL is not set. Please configure [app].openai_base_url")
+        return None
+    if not model:
+        logger.error("9Router TTS model is not set")
+        return None
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload = {
+        "model": model,
+        "input": text,
+        "response_format": "mp3",
+        "speed": voice_rate,
+    }
+    url = f"{base_url}/v1/audio/speech"
+
+    for i in range(3):
+        try:
+            logger.info(
+                f"start 9Router tts, model: {model}, try: {i + 1}, "
+                f"timeout: {timeout}s, text_length: {len(text)}"
+            )
+            response = requests.post(url, json=payload, headers=headers, timeout=timeout)
+            if response.status_code != 200:
+                logger.error(
+                    "9Router tts failed, "
+                    f"status: {response.status_code}, response: {response.text[:1000]}"
+                )
+                continue
+
+            ensure_file_path_exists(voice_file)
+            with open(voice_file, "wb") as f:
+                f.write(response.content)
+
+            if not os.path.exists(voice_file) or os.path.getsize(voice_file) <= 0:
+                logger.error(f"9Router tts output file is empty: {voice_file}")
+                continue
+
+            sub_maker = create_submaker_from_audio_duration(text, voice_file)
+            logger.success(f"9Router tts succeeded: {voice_file}")
+            return sub_maker
+        except Exception as e:
+            logger.error(
+                "9Router tts failed, "
+                f"model: {model}, try: {i + 1}, error_type: {type(e).__name__}, error: {str(e)}"
+            )
+
     return None
 
 
