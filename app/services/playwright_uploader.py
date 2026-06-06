@@ -115,9 +115,20 @@ class PlaywrightUploader:
                 self._dismiss_guidance_if_visible(page)
 
                 if self._looks_logged_out(page):
-                    message = "TikTok chưa đăng nhập. Mở browser Playwright, đăng nhập TikTok rồi chạy lại."
-                    logger.warning(message)
-                    return {"success": False, "needs_login": True, "error": message}
+                    login_result = self._prepare_tiktok_qr_login(page)
+                    if login_result.get("logged_in"):
+                        page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=90_000)
+                        self._dismiss_guidance_if_visible(page)
+                    else:
+                        message = "TikTok chưa đăng nhập. Đã gửi QR login, hết 60s vẫn chưa đăng nhập."
+                        logger.warning(message)
+                        return {
+                            "success": False,
+                            "needs_login": True,
+                            "qr_screenshot": login_result.get("qr_screenshot", ""),
+                            "caption": caption,
+                            "error": message,
+                        }
 
                 file_input = page.locator('input[type="file"]').first
                 file_input.wait_for(state="attached", timeout=120_000)
@@ -133,22 +144,22 @@ class PlaywrightUploader:
                 if not self.publish():
                     message = "Đã upload clip lên TikTok Studio nhưng chưa bấm Post vì playwright_upload_publish=false."
                     logger.info(message)
-                    return {"success": True, "draft": True, "published": False, "message": message}
+                    return {"success": True, "draft": True, "published": False, "caption": caption, "message": message}
 
                 if not self._click_post(page):
-                    return {"success": False, "error": "Không tìm thấy nút Post/Publish trên TikTok Studio"}
+                    return {"success": False, "caption": caption, "error": "Không tìm thấy nút Post/Publish trên TikTok Studio"}
 
                 self._dismiss_guidance_if_visible(page)
                 self._click_post_now_if_visible(page)
                 self._dismiss_guidance_if_visible(page)
                 self._wait_for_publish_result(page)
-                return {"success": True, "draft": False, "published": True}
+                return {"success": True, "draft": False, "published": True, "caption": caption}
             except PlaywrightTimeoutError as exc:
                 logger.exception(f"TikTok Playwright upload timed out: {str(exc)}")
-                return {"success": False, "error": f"TikTok upload timeout: {str(exc)}"}
+                return {"success": False, "caption": caption, "error": f"TikTok upload timeout: {str(exc)}"}
             except Exception as exc:
                 logger.exception(f"TikTok Playwright upload failed: {str(exc)}")
-                return {"success": False, "error": str(exc)}
+                return {"success": False, "caption": caption, "error": str(exc)}
             finally:
                 if self._config_bool("playwright_upload_keep_browser_open", "PLAYWRIGHT_UPLOAD_KEEP_BROWSER_OPEN", default=False):
                     logger.info("keeping Playwright browser open for manual inspection")
@@ -201,6 +212,38 @@ class PlaywrightUploader:
         except Exception:
             pass
         return any(token in text for token in ["log in", "login", "sign up", "sign in", "đăng nhập"])
+
+    def _prepare_tiktok_qr_login(self, page) -> dict:
+        screenshot_path = str(Path(self.profile_dir()).parent / "tiktok-login-qr.png")
+        try:
+            page.goto("https://www.tiktok.com/login", wait_until="domcontentloaded", timeout=90_000)
+            qr_button = page.locator("div", has_text=re.compile(r"^Use QR code$", re.IGNORECASE)).first
+            qr_button.wait_for(state="visible", timeout=30_000)
+            qr_button.click(timeout=10_000)
+            page.wait_for_timeout(3_000)
+            page.screenshot(path=screenshot_path, full_page=True)
+            logger.info(f"TikTok QR login screenshot saved: {screenshot_path}")
+
+            deadline = time.time() + 60
+            while time.time() < deadline:
+                if not self._looks_logged_out(page):
+                    logger.info("TikTok QR login completed")
+                    return {"logged_in": True, "qr_screenshot": screenshot_path}
+                try:
+                    if "tiktokstudio" in page.url or "/upload" in page.url:
+                        logger.info("TikTok QR login completed and redirected")
+                        return {"logged_in": True, "qr_screenshot": screenshot_path}
+                except Exception:
+                    pass
+                page.wait_for_timeout(2_000)
+        except Exception as exc:
+            logger.warning(f"failed to prepare TikTok QR login: {str(exc)}")
+            try:
+                page.screenshot(path=screenshot_path, full_page=True)
+            except Exception:
+                pass
+
+        return {"logged_in": False, "qr_screenshot": screenshot_path if os.path.exists(screenshot_path) else ""}
 
     def _fill_caption(self, page, caption: str):
         if not caption:

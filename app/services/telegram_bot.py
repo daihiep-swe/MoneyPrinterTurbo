@@ -156,6 +156,26 @@ class TelegramTopicBot:
             logger.error(f"failed to send Telegram message: {str(exc)}")
             return None
 
+    def _send_photo(self, chat_id: str | int, photo_path: str, caption: str = ""):
+        if not photo_path or not os.path.exists(photo_path):
+            logger.warning(f"skip Telegram sendPhoto: file not found: {photo_path}")
+            return None
+        try:
+            payload = {"chat_id": chat_id, "caption": caption[:1024]}
+            with open(photo_path, "rb") as photo_file:
+                data = self._request(
+                    "sendPhoto",
+                    payload=payload,
+                    files={"photo": photo_file},
+                    timeout=60,
+                )
+            result = data.get("result", {})
+            logger.info(f"Telegram sendPhoto ok: message_id={result.get('message_id')}")
+            return result
+        except Exception as exc:
+            logger.error(f"failed to send Telegram photo: {str(exc)}")
+            return None
+
     def _edit_message(self, chat_id: str | int, message_id: int | None, text: str, reply_markup: dict | None = None):
         if not message_id:
             logger.warning("skip Telegram editMessageText: missing message_id")
@@ -671,15 +691,24 @@ Ví dụ format:
                         logger.info(f"TikTok Playwright upload succeeded: {video_path}")
                     else:
                         error_text = str(upload_result.get("error") or "unknown error")
+                        caption_text = str(upload_result.get("caption") or "").strip()
+                        caption_block = f"\nDesc TikTok:\n{caption_text[:1200]}\n" if caption_text else ""
                         logger.warning(f"TikTok Playwright upload failed: {error_text}")
                         links_text = "\n".join(r2_urls) if r2_urls else "Chưa có link R2."
                         self._delete_message(chat_id, progress_message_id)
+                        if upload_result.get("needs_login") and upload_result.get("qr_screenshot"):
+                            self._send_photo(
+                                chat_id,
+                                str(upload_result.get("qr_screenshot") or ""),
+                                "TikTok chưa đăng nhập. Quét QR này trong 60s để đăng nhập.",
+                            )
                         self._send_message(
                             chat_id,
                             "Video đã tạo xong nhưng đăng TikTok thất bại.\n"
                             f"Lỗi: {error_text[:1500]}\n"
                             f"Task ID: {task_id}\n"
                             f"R2:\n{links_text}\n"
+                            f"{caption_block}"
                             "Storage chưa clear để debug/upload lại.",
                         )
                         return
@@ -696,14 +725,18 @@ Ví dụ format:
             if r2_urls:
                 links = "\n".join(r2_urls)
                 tiktok_status = ""
+                caption_block = ""
                 if playwright_results:
                     posted_count = sum(1 for item in playwright_results if item.get("success"))
                     tiktok_status = f"\nTikTok: đã đăng {posted_count}/{len(playwright_results)} clip."
+                    first_caption = next((str(item.get("caption") or "").strip() for item in playwright_results if item.get("caption")), "")
+                    if first_caption:
+                        caption_block = f"\n\nDesc TikTok:\n{first_caption[:1200]}"
                     if posted_count < len(playwright_results):
                         tiktok_status += " Storage chưa clear để giữ file debug/upload lại."
                 self._send_message(
                     chat_id,
-                    f"Video chủ đề \"{subject}\" đã tạo xong:\n{links}{tiktok_status}",
+                    f"Video chủ đề \"{subject}\" đã tạo xong:\n{links}{tiktok_status}{caption_block}",
                 )
                 return
 

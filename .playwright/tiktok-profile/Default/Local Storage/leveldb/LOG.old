@@ -1,6 +1,5 @@
-2026/06/06-22:28:08.235 3fb08f Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb/MANIFEST-000001
-2026/06/06-22:28:08.237 3fb08f Recovering log #3
-2026/06/06-22:28:08.237 3fb08f Reusing old log /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb/000003.log 
-2026/06/06-22:29:29.381 3fb092 Level-0 table #5: started
-2026/06/06-22:29:29.391 3fb092 Level-0 table #5: 1128298 bytes OK
-2026/06/06-22:29:29.393 3fb092 Delete type=0 #3
+2026/06/06-22:38:27.686 3fe8ea Reusing MANIFEST /Users/nguyendaihiep/Documents/MoneyPrinterTurbo/.playwright/tiktok-profile/Default/Local Storage/leveldb/MANIFEST-000001
+2026/06/06-22:38:27.689 3fe8ea Recovering log #4
+2026/06/06-22:38:27.690 3fe8ea Level-0 table #7: started
+2026/06/06-22:38:27.693 3fe8ea Level-0 table #7: 78308 bytes OK
+2026/06/06-22:38:27.695 3fe8ea Delete type=0 #4
