@@ -8,7 +8,16 @@ from loguru import logger
 from app.config import config
 from app.models import const
 from app.models.schema import VideoConcatMode, VideoParams
-from app.services import llm, material, subtitle, video, voice, upload_post
+from app.services import (
+    llm,
+    material,
+    r2_telegram,
+    storage_cleanup,
+    subtitle,
+    video,
+    voice,
+    upload_post,
+)
 from app.services import state as sm
 from app.utils import utils
 
@@ -370,16 +379,53 @@ def start(task_id, params: VideoParams, stop_at: str = "video"):
             else:
                 logger.warning(f"⚠️ Failed to cross-post: {video_path} - {result.get('error', 'Unknown error')}")
 
+    # 8. Upload to Cloudflare R2 and notify Telegram (if enabled)
+    r2_telegram_results = []
+    if r2_telegram.r2_telegram_service.auto_upload_enabled():
+        logger.info("\n\n## uploading videos to R2 and notifying Telegram")
+        r2_telegram_results = r2_telegram.r2_telegram_service.publish_generated_videos(
+            video_paths=final_video_paths,
+            title=params.video_subject or "Generated short video",
+            task_id=task_id,
+        )
+
+    cleanup_result = None
+    video_refs = final_video_paths
+    combined_video_refs = combined_video_paths
+    audio_file_ref = audio_file
+    subtitle_path_ref = subtitle_path
+    materials_ref = downloaded_videos
+    if storage_cleanup.cleanup_after_publish_enabled():
+        if storage_cleanup.publish_results_are_complete(r2_telegram_results):
+            public_urls = storage_cleanup.public_video_urls(r2_telegram_results)
+            if len(public_urls) == len(final_video_paths):
+                video_refs = public_urls
+                combined_video_refs = []
+                audio_file_ref = ""
+                subtitle_path_ref = ""
+                materials_ref = []
+                cleanup_result = storage_cleanup.cleanup_task_outputs(task_id)
+            else:
+                logger.warning(
+                    "storage cleanup skipped because public R2 URLs are incomplete"
+                )
+        else:
+            logger.warning(
+                "storage cleanup skipped because R2/Telegram publish did not complete"
+            )
+
     kwargs = {
-        "videos": final_video_paths,
-        "combined_videos": combined_video_paths,
+        "videos": video_refs,
+        "combined_videos": combined_video_refs,
         "script": video_script,
         "terms": video_terms,
-        "audio_file": audio_file,
+        "audio_file": audio_file_ref,
         "audio_duration": audio_duration,
-        "subtitle_path": subtitle_path,
-        "materials": downloaded_videos,
+        "subtitle_path": subtitle_path_ref,
+        "materials": materials_ref,
         "cross_post_results": cross_post_results if cross_post_results else None,
+        "r2_telegram_results": r2_telegram_results if r2_telegram_results else None,
+        "storage_cleanup_result": cleanup_result,
     }
     sm.state.update_task(
         task_id, state=const.TASK_STATE_COMPLETE, progress=100, **kwargs

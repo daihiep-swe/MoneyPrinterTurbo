@@ -637,9 +637,17 @@ def azure_tts_v1(
     voice_name = parse_voice_name(voice_name)
     text = text.strip()
     rate_str = convert_rate_to_percent(voice_rate)
+    text_length = len(text)
+    text_preview = text[:180].replace("\n", " ")
+    timeout_seconds = get_edge_tts_timeout_seconds()
     for i in range(3):
         try:
-            logger.info(f"start, voice name: {voice_name}, try: {i + 1}")
+            logger.info(
+                "start, "
+                f"voice name: {voice_name}, try: {i + 1}, "
+                f"timeout: {timeout_seconds}s, text_length: {text_length}, "
+                f"voice_file: {voice_file}, text_preview: {text_preview!r}"
+            )
 
             # 这里同时兼容 edge_tts 7.x 和旧版便携包里可能残留的老依赖：
             # 1. 新版支持 `boundary` + `stream_sync()`
@@ -647,31 +655,56 @@ def azure_tts_v1(
             ensure_file_path_exists(voice_file)
             communicate = create_edge_tts_communicate(text, voice_name, rate_str)
             sub_maker = edge_tts.SubMaker()
-            timeout_seconds = get_edge_tts_timeout_seconds()
+            chunk_counts = {"audio": 0, "boundary": 0, "other": 0}
 
             with open(voice_file, "wb") as file:
                 def _handle_chunk(chunk):
                     chunk_type = chunk["type"]
                     if chunk_type == "audio":
+                        chunk_counts["audio"] += 1
                         file.write(chunk["data"])
                     elif chunk_type in ["WordBoundary", "SentenceBoundary"]:
+                        chunk_counts["boundary"] += 1
                         # 无论来自 7.x 的同步流，还是旧版异步流，只要事件结构
                         # 里仍有边界信息，就统一喂给 SubMaker，保证后续字幕链路
                         # 仍然走项目现有逻辑。
                         sub_maker.feed(chunk)
+                    else:
+                        chunk_counts["other"] += 1
+                        logger.debug(f"edge_tts chunk ignored: type={chunk_type!r}")
 
                 stream_edge_tts_chunks(
                     communicate, _handle_chunk, timeout_seconds=timeout_seconds
                 )
 
+            file_size = os.path.getsize(voice_file) if os.path.exists(voice_file) else 0
             if not sub_maker.get_srt():
-                logger.warning("failed, sub_maker.get_srt() is empty")
+                logger.warning(
+                    "failed, sub_maker.get_srt() is empty, "
+                    f"voice name: {voice_name}, try: {i + 1}, "
+                    f"chunks: {chunk_counts}, file_size: {file_size}, "
+                    f"voice_file: {voice_file}"
+                )
                 continue
 
-            logger.info(f"completed, output file: {voice_file}")
+            logger.info(
+                "completed, "
+                f"output file: {voice_file}, file_size: {file_size}, chunks: {chunk_counts}"
+            )
             return sub_maker
         except Exception as e:
-            logger.error(f"failed, error: {str(e)}")
+            file_size = os.path.getsize(voice_file) if os.path.exists(voice_file) else 0
+            logger.exception(
+                "azure_tts_v1 failed, "
+                f"voice name: {voice_name}, try: {i + 1}, timeout: {timeout_seconds}s, "
+                f"text_length: {text_length}, file_size: {file_size}, "
+                f"voice_file: {voice_file}, error_type: {type(e).__name__}, error: {str(e)}"
+            )
+            if "timed out" in str(e).lower() or "timeout" in type(e).__name__.lower():
+                logger.warning(
+                    "edge_tts timeout hint: increase [app].edge_tts_timeout in config.toml "
+                    "or switch to azure-tts-v2 with Azure Speech key for more stable TTS."
+                )
             # TTS 流式写入如果在首包前超时或网络异常，会留下 0 字节音频文件。
             # 这种文件既不可播放，也可能误导后续排查，因此失败后只清理空文件；
             # 如果已经写入了部分数据，则保留现场文件，便于分析服务端返回内容。

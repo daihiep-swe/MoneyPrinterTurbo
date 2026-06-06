@@ -249,6 +249,14 @@ endpoint = ""
 
 material_directory = ""
 
+# Storage cleanup
+# When enabled, local task outputs are removed after R2 upload and Telegram notification succeed.
+# The returned task video URL is switched to the public R2 URL before cleanup.
+# local_videos is never removed because it contains user-uploaded reusable materials.
+storage_cleanup_after_publish = false
+storage_cleanup_remove_cache_videos = true
+storage_cleanup_remove_temp = true
+
 # Used for state management of the task
 enable_redis = false
 redis_host = "localhost"
@@ -261,6 +269,38 @@ max_concurrent_tasks = 5
 
 # 并发任务已满后的最大排队任务数，超过后接口返回 429，避免匿名请求无限堆积
 max_queued_tasks = 100
+
+########## Telegram Topic Bot
+# Optional. When enabled, the backend starts a Telegram long-polling bot.
+# Send `/topic your topic here` to generate a video with the current app/ui defaults.
+# If telegram_topic_bot_token is empty, TELEGRAM_BOT_TOKEN / telegram_bot_token is reused.
+# If telegram_topic_bot_chat_id is empty, TELEGRAM_CHAT_ID / telegram_chat_id is reused.
+telegram_topic_bot_enabled = false
+telegram_topic_bot_token = ""
+telegram_topic_bot_chat_id = ""
+
+########## Cloudflare R2 + Telegram
+# Optional. Upload generated videos to Cloudflare R2, then send the public URL to a Telegram channel.
+# R2 uses an S3-compatible endpoint, for example:
+#   R2_ENDPOINT = "https://<account-id>.r2.cloudflarestorage.com"
+# R2_IMAGE_BASE_URL must point to a public bucket domain or custom domain, for example:
+#   R2_IMAGE_BASE_URL = "https://cdn.example.com"
+r2_enabled = false
+r2_auto_upload = false
+R2_ACCESS_KEY_ID = ""
+R2_TOKEN = "" # Optional Cloudflare token placeholder; S3 upload uses access key ID + secret access key.
+R2_SECRET_ACCESS_KEY = ""
+R2_BUCKET = ""
+R2_ENDPOINT = ""
+R2_IMAGE_BASE_URL = ""
+r2_upload_prefix = "moneyprinterturbo/videos"
+
+# Telegram channel notification.
+# Add the bot to the channel as an admin and use either "@channelusername" or a numeric chat ID.
+telegram_enabled = false
+TELEGRAM_BOT_TOKEN = ""
+TELEGRAM_CHAT_ID = ""
+telegram_send_video = true
 
 
 [whisper]

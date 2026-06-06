@@ -12,6 +12,7 @@ from loguru import logger
 from app.config import config
 from app.models.exception import HttpException
 from app.router import root_api_router
+from app.services.telegram_bot import telegram_topic_bot
 from app.utils import utils
 
 
@@ -74,9 +75,11 @@ app.mount("/", StaticFiles(directory=public_dir, html=True), name="")
 
 @app.on_event("shutdown")
 def shutdown_event():
+    telegram_topic_bot.stop()
     logger.info("shutdown event")
 
 
 @app.on_event("startup")
 def startup_event():
     logger.info("startup event")
+    telegram_topic_bot.start()

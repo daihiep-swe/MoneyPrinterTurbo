@@ -101,6 +101,15 @@ class VideoParams(BaseModel):
     text_fore_color: Optional[str] = "#FFFFFF"
     text_background_color: Union[bool, str] = True
     rounded_subtitle_background: bool = False
+    subtitle_shadow_enabled: bool = False
+    subtitle_shadow_color: str = "#000000"
+    subtitle_shadow_opacity: float = 0.75
+    subtitle_shadow_blur: int = 12
+    subtitle_shadow_offset_x: int = 4
+    subtitle_shadow_offset_y: int = 6
+    subtitle_pop_animation: bool = False
+    subtitle_max_width_ratio: float = 0.75
+    subtitle_max_words_per_screen: int = Field(default=8, ge=1, le=8)
 
     font_size: int = 60
     stroke_color: Optional[str] = "#000000"

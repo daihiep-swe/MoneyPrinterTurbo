@@ -1,5 +1,11 @@
 .DS_Store
 /config.toml
+
+# Local environment secrets
+.env
+.env.*
+!.env.example
+!.env.sample
 /storage/
 /.idea/
 /app/services/__pycache__

@@ -52,6 +52,52 @@ def get_api_key(cfg_key: str):
         return api_keys[_api_key_counter % len(api_keys)]
 
 
+def _parse_pexels_response(
+    response: dict,
+    minimum_duration: int,
+    video_width: int,
+    video_height: int,
+) -> List[MaterialInfo]:
+    video_items = []
+    if "videos" not in response:
+        logger.error(f"search videos failed: {response}")
+        return video_items
+
+    for v in response["videos"]:
+        duration = v["duration"]
+        if duration < minimum_duration:
+            continue
+
+        for video in v["video_files"]:
+            w = int(video["width"])
+            h = int(video["height"])
+            if w == video_width and h == video_height:
+                item = MaterialInfo()
+                item.provider = "pexels"
+                item.url = video["link"]
+                item.duration = duration
+                video_items.append(item)
+                break
+    return video_items
+
+
+def _pexels_search_terms(search_term: str) -> list[str]:
+    prefer_vietnam = config.app.get("pexels_prefer_vietnam", False)
+    if isinstance(prefer_vietnam, str):
+        prefer_vietnam = prefer_vietnam.strip().lower() in {"1", "true", "yes", "on"}
+    if not prefer_vietnam:
+        return [search_term]
+
+    prefix = str(config.app.get("pexels_vietnam_query_prefix", "Vietnam Vietnamese") or "").strip()
+    if not prefix:
+        return [search_term]
+
+    vietnam_term = f"{prefix} {search_term}".strip()
+    if vietnam_term.lower() == search_term.lower():
+        return [search_term]
+    return [vietnam_term, search_term]
+
+
 def search_videos_pexels(
     search_term: str,
     minimum_duration: int,
@@ -65,46 +111,32 @@ def search_videos_pexels(
         "Authorization": api_key,
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36",
     }
-    # Build URL
-    params = {"query": search_term, "per_page": 20, "orientation": video_orientation}
-    query_url = f"https://api.pexels.com/videos/search?{urlencode(params)}"
-    logger.info(f"searching videos: {query_url}, with proxies: {config.proxy}")
 
-    try:
-        r = requests.get(
-            query_url,
-            headers=headers,
-            proxies=config.proxy,
-            verify=_get_tls_verify(),
-            timeout=(30, 60),
-        )
-        response = r.json()
-        video_items = []
-        if "videos" not in response:
-            logger.error(f"search videos failed: {response}")
-            return video_items
-        videos = response["videos"]
-        # loop through each video in the result
-        for v in videos:
-            duration = v["duration"]
-            # check if video has desired minimum duration
-            if duration < minimum_duration:
-                continue
-            video_files = v["video_files"]
-            # loop through each url to determine the best quality
-            for video in video_files:
-                w = int(video["width"])
-                h = int(video["height"])
-                if w == video_width and h == video_height:
-                    item = MaterialInfo()
-                    item.provider = "pexels"
-                    item.url = video["link"]
-                    item.duration = duration
-                    video_items.append(item)
-                    break
-        return video_items
-    except Exception as e:
-        logger.error(f"search videos failed: {str(e)}")
+    for query_term in _pexels_search_terms(search_term):
+        params = {"query": query_term, "per_page": 20, "orientation": video_orientation}
+        query_url = f"https://api.pexels.com/videos/search?{urlencode(params)}"
+        logger.info(f"searching videos: {query_url}, with proxies: {config.proxy}")
+
+        try:
+            r = requests.get(
+                query_url,
+                headers=headers,
+                proxies=config.proxy,
+                verify=_get_tls_verify(),
+                timeout=(30, 60),
+            )
+            video_items = _parse_pexels_response(
+                response=r.json(),
+                minimum_duration=minimum_duration,
+                video_width=video_width,
+                video_height=video_height,
+            )
+            if video_items:
+                if query_term != search_term:
+                    logger.info(f"using Vietnam-prioritized Pexels results for '{search_term}' via '{query_term}'")
+                return video_items
+        except Exception as e:
+            logger.error(f"search videos failed: {str(e)}")
 
     return []
 

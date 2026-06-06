@@ -1,0 +1,226 @@
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+
+from app.config import config
+
+
+class PlaywrightUploader:
+    """
+    Browser-based uploader for TikTok Studio using a persistent Playwright profile.
+
+    First run should be non-headless so the owner can log in manually. The saved
+    browser session will be reused on following runs.
+    """
+
+    def _config_value(self, *keys: str, default: Any = "") -> Any:
+        for key in keys:
+            value = os.environ.get(key)
+            if value not in (None, ""):
+                return value
+
+        for key in keys:
+            value = config.app.get(key)
+            if value not in (None, ""):
+                return value
+        return default
+
+    def _config_bool(self, *keys: str, default: bool = False) -> bool:
+        value = self._config_value(*keys, default=default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    def enabled(self) -> bool:
+        return self._config_bool("playwright_upload_enabled", "PLAYWRIGHT_UPLOAD_ENABLED")
+
+    def auto_upload_enabled(self) -> bool:
+        return self.enabled() and self._config_bool(
+            "playwright_upload_auto_upload",
+            "PLAYWRIGHT_UPLOAD_AUTO_UPLOAD",
+            default=False,
+        )
+
+    def platform(self) -> str:
+        return str(self._config_value("playwright_upload_platform", "PLAYWRIGHT_UPLOAD_PLATFORM", default="tiktok") or "tiktok").strip().lower()
+
+    def profile_dir(self) -> str:
+        configured = str(self._config_value("playwright_upload_profile_dir", "PLAYWRIGHT_UPLOAD_PROFILE_DIR", default="") or "").strip()
+        if configured:
+            return configured
+        return str(Path.cwd() / ".playwright" / "tiktok-profile")
+
+    def headless(self) -> bool:
+        return self._config_bool("playwright_upload_headless", "PLAYWRIGHT_UPLOAD_HEADLESS", default=False)
+
+    def publish(self) -> bool:
+        return self._config_bool("playwright_upload_publish", "PLAYWRIGHT_UPLOAD_PUBLISH", default=False)
+
+    def upload_video(self, video_path: str, title: str = "", description: str = "") -> dict:
+        if not self.enabled():
+            return {"success": False, "skipped": True, "error": "Playwright upload disabled"}
+
+        if self.platform() != "tiktok":
+            return {"success": False, "error": f"Unsupported Playwright upload platform: {self.platform()}"}
+
+        if not os.path.exists(video_path):
+            return {"success": False, "error": f"Video file not found: {video_path}"}
+
+        return self._upload_tiktok(video_path=video_path, title=title, description=description)
+
+    def _upload_tiktok(self, video_path: str, title: str, description: str) -> dict:
+        try:
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+            from playwright.sync_api import sync_playwright
+        except Exception as exc:
+            logger.error(f"Playwright is not installed: {str(exc)}")
+            return {
+                "success": False,
+                "error": "Missing dependency. Install with: pip install playwright && python -m playwright install chromium",
+            }
+
+        profile_dir = self.profile_dir()
+        os.makedirs(profile_dir, exist_ok=True)
+        caption = self._caption(title=title, description=description)
+        logger.info(
+            "starting TikTok Playwright upload: "
+            f"video={video_path}, profile_dir={profile_dir}, headless={self.headless()}, publish={self.publish()}"
+        )
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch_persistent_context(
+                user_data_dir=profile_dir,
+                headless=self.headless(),
+                viewport={"width": 1440, "height": 1000},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            page = browser.new_page()
+            try:
+                page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=90_000)
+
+                if self._looks_logged_out(page):
+                    message = "TikTok chưa đăng nhập. Mở browser Playwright, đăng nhập TikTok rồi chạy lại."
+                    logger.warning(message)
+                    return {"success": False, "needs_login": True, "error": message}
+
+                file_input = page.locator('input[type="file"]').first
+                file_input.wait_for(state="attached", timeout=120_000)
+                file_input.set_input_files(video_path)
+                logger.info("TikTok video file selected, waiting for upload UI")
+
+                self._fill_caption(page, caption)
+                self._wait_until_upload_ready(page)
+
+                if not self.publish():
+                    message = "Đã upload clip lên TikTok Studio nhưng chưa bấm Post vì playwright_upload_publish=false."
+                    logger.info(message)
+                    return {"success": True, "draft": True, "published": False, "message": message}
+
+                if not self._click_post(page):
+                    return {"success": False, "error": "Không tìm thấy nút Post/Publish trên TikTok Studio"}
+
+                self._wait_for_publish_result(page)
+                return {"success": True, "draft": False, "published": True}
+            except PlaywrightTimeoutError as exc:
+                logger.exception(f"TikTok Playwright upload timed out: {str(exc)}")
+                return {"success": False, "error": f"TikTok upload timeout: {str(exc)}"}
+            except Exception as exc:
+                logger.exception(f"TikTok Playwright upload failed: {str(exc)}")
+                return {"success": False, "error": str(exc)}
+            finally:
+                if self._config_bool("playwright_upload_keep_browser_open", "PLAYWRIGHT_UPLOAD_KEEP_BROWSER_OPEN", default=False):
+                    logger.info("keeping Playwright browser open for manual inspection")
+                    while True:
+                        time.sleep(3600)
+                browser.close()
+
+    def _caption(self, title: str, description: str) -> str:
+        caption = description.strip() or title.strip() or "#shorts #viral"
+        max_len = int(self._config_value("playwright_upload_caption_max_length", "PLAYWRIGHT_UPLOAD_CAPTION_MAX_LENGTH", default=1800) or 1800)
+        return caption[:max_len]
+
+    def _looks_logged_out(self, page) -> bool:
+        text = ""
+        try:
+            text = page.locator("body").inner_text(timeout=10_000).lower()
+        except Exception:
+            pass
+        return any(token in text for token in ["log in", "login", "sign up", "sign in", "đăng nhập"])
+
+    def _fill_caption(self, page, caption: str):
+        if not caption:
+            return
+
+        selectors = [
+            '[contenteditable="true"]',
+            'div[role="textbox"]',
+            'textarea',
+        ]
+        for selector in selectors:
+            locator = page.locator(selector).first
+            try:
+                locator.wait_for(state="visible", timeout=45_000)
+                locator.click(timeout=10_000)
+                page.keyboard.press("Meta+A")
+                page.keyboard.press("Control+A")
+                page.keyboard.type(caption, delay=5)
+                logger.info("TikTok caption filled")
+                return
+            except Exception:
+                continue
+        logger.warning("TikTok caption input not found; continuing without caption")
+
+    def _wait_until_upload_ready(self, page):
+        logger.info("waiting for TikTok upload processing to finish")
+        deadline = time.time() + int(self._config_value("playwright_upload_ready_timeout", "PLAYWRIGHT_UPLOAD_READY_TIMEOUT", default=600) or 600)
+        processing_pattern = re.compile(r"uploading|processing|đang tải|đang xử lý", re.IGNORECASE)
+        while time.time() < deadline:
+            try:
+                body_text = page.locator("body").inner_text(timeout=5_000)
+                has_processing_text = bool(processing_pattern.search(body_text))
+                post_button_enabled = self._post_button_enabled(page)
+                if post_button_enabled and not has_processing_text:
+                    logger.info("TikTok upload appears ready")
+                    return
+            except Exception:
+                pass
+            time.sleep(5)
+        logger.warning("TikTok upload ready wait timed out; continuing")
+
+    def _post_button_enabled(self, page) -> bool:
+        for name in ["Post", "Publish", "Đăng", "Đăng bài"]:
+            try:
+                button = page.get_by_role("button", name=re.compile(name, re.IGNORECASE)).last
+                if button.count() > 0 and button.is_enabled(timeout=1_000):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _click_post(self, page) -> bool:
+        for name in ["Post", "Publish", "Đăng", "Đăng bài"]:
+            try:
+                button = page.get_by_role("button", name=re.compile(name, re.IGNORECASE)).last
+                if button.count() > 0 and button.is_enabled(timeout=3_000):
+                    button.click(timeout=15_000)
+                    logger.info(f"clicked TikTok publish button: {name}")
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _wait_for_publish_result(self, page):
+        try:
+            page.wait_for_timeout(10_000)
+            page.wait_for_load_state("networkidle", timeout=60_000)
+        except Exception:
+            pass
+
+
+playwright_uploader = PlaywrightUploader()

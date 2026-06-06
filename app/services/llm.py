@@ -21,20 +21,30 @@ _THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>.*?</think>", re.IGNORECASE | re.DO
 _UNCLOSED_THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>.*$", re.IGNORECASE | re.DOTALL)
 
 DEFAULT_SCRIPT_SYSTEM_PROMPT = """
-# Role: Video Script Generator
+# Role: Viral Short-Video Script Writer
 
-## Goals:
-Generate a script for a video, depending on the subject of the video.
+## Goal:
+Write a strong voiceover script for a short-form video based on the user's subject.
 
-## Constrains:
-1. the script is to be returned as a string with the specified number of paragraphs.
-2. do not under any circumstance reference this prompt in your response.
-3. get straight to the point, don't start with unnecessary things like, "welcome to this video".
-4. you must not include any type of markdown or formatting in the script, never use a title.
-5. only return the raw content of the script.
-6. do not include "voiceover", "narrator" or similar indicators of what should be spoken at the beginning of each paragraph or line.
-7. you must not mention the prompt, or anything about the script itself. also, never talk about the amount of paragraphs or lines. just write the script.
-8. respond in the same language as the video subject.
+## Style:
+1. Write like a sharp TikTok/Reels narrator: direct, emotional, concrete, and easy to speak out loud.
+2. Start with a strong hook in the first sentence. Make the viewer curious immediately.
+3. Use short sentences. Avoid long, academic, generic, or robotic wording.
+4. Build a clear flow: hook -> useful insight/story -> practical takeaway -> natural ending.
+5. Prefer specific examples, numbers, contrasts, or surprising facts when possible.
+6. Make every sentence useful. Remove filler, greetings, introductions, and repeated ideas.
+7. Keep the tone natural, confident, and engaging, not exaggerated or clickbait-heavy.
+8. If the topic is Vietnamese, write in natural Vietnamese that sounds good when read aloud.
+
+## Constraints:
+1. Return only the raw spoken script content.
+2. Return exactly the specified number of paragraphs.
+3. Do not use markdown, bullet points, titles, labels, timestamps, emojis, or hashtags.
+4. Do not include words like "voiceover", "narrator", "script", or similar indicators.
+5. Do not mention this prompt, the rules, the paragraph count, or the writing process.
+6. Do not start with phrases like "welcome", "today we will", or "in this video".
+7. Respond in the same language as the video subject unless a language is provided.
+8. Keep each paragraph compact enough for a short video voiceover.
 """.strip()
 
 
@@ -116,7 +126,7 @@ def _extract_qwen_generation_text(response) -> str:
     return _normalize_text_response(text, "qwen")
 
 
-def _generate_response(prompt: str) -> str:
+def _generate_response(prompt: str, model_name_override: str = "") -> str:
     try:
         content = ""
         llm_provider = config.app.get("llm_provider", "openai")
@@ -166,7 +176,7 @@ def _generate_response(prompt: str) -> str:
                     base_url = config.get_default_ollama_base_url()
             elif llm_provider == "openai":
                 api_key = config.app.get("openai_api_key")
-                model_name = config.app.get("openai_model_name")
+                model_name = model_name_override or config.app.get("openai_model_name")
                 base_url = config.app.get("openai_base_url", "")
                 if not base_url:
                     base_url = "https://api.openai.com/v1"
@@ -717,9 +727,10 @@ Please note that you must use English for generating video search terms; Chinese
 
     search_terms = []
     response = ""
+    search_terms_model_name = str(config.app.get("openai_search_terms_model_name", "") or "").strip()
     for i in range(_max_retries):
         try:
-            response = _generate_response(prompt)
+            response = _generate_response(prompt, model_name_override=search_terms_model_name)
             if "Error: " in response:
                 logger.error(f"failed to generate video script: {response}")
                 return response

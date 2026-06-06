@@ -3,6 +3,7 @@ import itertools
 import io
 import os
 import random
+import re
 import gc
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ from moviepy import (
     afx,
 )
 from moviepy.video.tools.subtitles import SubtitlesClip
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.config import config
 from app.models import const
@@ -793,6 +794,99 @@ def _rounded_subtitle_background_clip(
     return ImageClip(np.array(img), transparent=True)
 
 
+def _subtitle_shadow_clip(
+    text_clip,
+    color: str,
+    opacity: float,
+    blur: int,
+) -> ImageClip:
+    frame = text_clip.get_frame(0)
+    alpha = Image.fromarray(frame).convert("RGBA").getchannel("A")
+    safe_blur = max(0, int(blur))
+    if safe_blur:
+        alpha = alpha.filter(ImageFilter.GaussianBlur(radius=safe_blur))
+
+    rgb = _hex_to_rgb(color)
+    safe_opacity = max(0.0, min(1.0, float(opacity)))
+    shadow = Image.new("RGBA", alpha.size, (rgb[0], rgb[1], rgb[2], 0))
+    shadow.putalpha(alpha.point(lambda value: int(value * safe_opacity)))
+    return ImageClip(np.array(shadow), transparent=True)
+
+
+def _with_subtitle_pop_animation(clip, duration: float):
+    pop_duration = min(0.18, max(0.01, float(duration) * 0.25))
+
+    def scale_at(t):
+        if t < pop_duration:
+            progress = t / pop_duration
+            if progress < 0.55:
+                return 0.88 + (1.16 - 0.88) * (progress / 0.55)
+            return 1.16 - (1.16 - 1.0) * ((progress - 0.55) / 0.45)
+        return 1.0
+
+    return clip.resized(lambda t: scale_at(t))
+
+
+def _split_subtitle_words(text: str) -> list[str]:
+    return re.findall(r"\S+", str(text or "").strip())
+
+
+def _format_tiktok_subtitle_chunk(words: list[str]) -> str:
+    return " ".join(words)
+
+
+def _split_subtitle_item_for_tiktok(
+    subtitle_item,
+    max_words_per_screen: int = 8,
+):
+    start_time, end_time = subtitle_item[0]
+    text = subtitle_item[1]
+    words = _split_subtitle_words(text)
+    safe_screen_limit = max(1, min(8, int(max_words_per_screen or 8)))
+    if len(words) <= safe_screen_limit:
+        return [
+            (
+                (start_time, end_time),
+                _format_tiktok_subtitle_chunk(words) if words else text,
+            )
+        ]
+
+    chunks = [words[index:index + safe_screen_limit] for index in range(0, len(words), safe_screen_limit)]
+    duration = max(0.01, end_time - start_time)
+    total_words = sum(len(chunk) for chunk in chunks)
+    cursor = start_time
+    split_items = []
+    for index, chunk in enumerate(chunks):
+        if index == len(chunks) - 1:
+            chunk_end = end_time
+        else:
+            chunk_duration = duration * (len(chunk) / total_words)
+            chunk_end = min(end_time, cursor + chunk_duration)
+        split_items.append(
+            (
+                (cursor, chunk_end),
+                _format_tiktok_subtitle_chunk(chunk),
+            )
+        )
+        cursor = chunk_end
+    return split_items
+
+
+def _split_subtitle_items_for_tiktok(
+    subtitle_items,
+    max_words_per_screen: int = 8,
+):
+    split_items = []
+    for subtitle_item in subtitle_items:
+        split_items.extend(
+            _split_subtitle_item_for_tiktok(
+                subtitle_item=subtitle_item,
+                max_words_per_screen=max_words_per_screen,
+            )
+        )
+    return split_items
+
+
 def generate_video(
     video_path: str,
     audio_path: str,
@@ -836,17 +930,22 @@ def generate_video(
         params.font_size = int(params.font_size)
         params.stroke_width = int(params.stroke_width)
         phrase = subtitle_item[1]
-        max_width = video_width * 0.9
+        max_width_ratio = max(0.5, min(0.9, float(getattr(params, "subtitle_max_width_ratio", 0.75))))
+        max_width = video_width * max_width_ratio
         wrapped_txt, txt_height = wrap_text(
             phrase, max_width=max_width, font=font_path, fontsize=params.font_size
         )
         interline = int(params.font_size * 0.25)
         line_count = wrapped_txt.count("\n") + 1
-        vertical_padding = int(params.font_size * 0.35)
+        stroke_pad = max(int(params.stroke_width * 3), int(params.font_size * 0.18))
+        animation_pad = int(params.font_size * 0.18) if getattr(params, "subtitle_pop_animation", False) else 0
+        safety_pad = stroke_pad + animation_pad
+        horizontal_padding = safety_pad * 2
+        vertical_padding = safety_pad * 2 + int(params.font_size * 0.35)
         # MoviePy 在 `method=label` 下会自动收缩文本框高度，遇到多行字幕、
         # 描边或背景色时，容易把最后一行的下半部分裁掉。这里显式传入
-        # 一个更保守的高度，把行间距和额外上下留白一并算进去，保证字幕
-        # 背景框与文字本身都能完整渲染出来。
+        # 一个更保守的高度，把行间距、描边和动画缩放额外留白一并算进去，
+        # 保证字幕完整渲染，不被裁掉。
         clip_h = int(txt_height + vertical_padding + (interline * line_count))
         bg_color = resolve_subtitle_background_color()
         rounded_bg_enabled = bool(
@@ -868,8 +967,8 @@ def generate_video(
                 )
                 text_w = int(max_width)
 
-            pad_x = int(params.font_size * 0.6)
-            box_w = max(1, min(int(max_width), text_w + 2 * pad_x))
+            pad_x = int(params.font_size * 0.6) + horizontal_padding
+            box_w = max(1, min(int(max_width + horizontal_padding), text_w + 2 * pad_x))
             radius = max(8, int(params.font_size * 0.4))
             text_clip = TextClip(
                 text=wrapped_txt,
@@ -896,10 +995,10 @@ def generate_video(
             )
         else:
             size = (
-                int(max_width),
+                int(max_width + horizontal_padding),
                 clip_h,
             )
-            _clip = TextClip(
+            text_clip = TextClip(
                 text=wrapped_txt,
                 font=font_path,
                 font_size=params.font_size,
@@ -911,7 +1010,29 @@ def generate_video(
                 size=size,
                 text_align="center",
             )
+            if getattr(params, "subtitle_shadow_enabled", False):
+                shadow_clip = _subtitle_shadow_clip(
+                    text_clip=text_clip,
+                    color=getattr(params, "subtitle_shadow_color", "#000000"),
+                    opacity=getattr(params, "subtitle_shadow_opacity", 0.75),
+                    blur=getattr(params, "subtitle_shadow_blur", 12),
+                ).with_position(
+                    (
+                        int(getattr(params, "subtitle_shadow_offset_x", 4)),
+                        int(getattr(params, "subtitle_shadow_offset_y", 6)),
+                    )
+                )
+                canvas_w = size[0] + abs(int(getattr(params, "subtitle_shadow_offset_x", 4))) + int(getattr(params, "subtitle_shadow_blur", 12)) * 2
+                canvas_h = size[1] + abs(int(getattr(params, "subtitle_shadow_offset_y", 6))) + int(getattr(params, "subtitle_shadow_blur", 12)) * 2
+                _clip = CompositeVideoClip(
+                    [shadow_clip, text_clip.with_position((0, 0))],
+                    size=(canvas_w, canvas_h),
+                )
+            else:
+                _clip = text_clip
         duration = subtitle_item[0][1] - subtitle_item[0][0]
+        if getattr(params, "subtitle_pop_animation", False):
+            _clip = _with_subtitle_pop_animation(_clip, duration)
         _clip = _clip.with_start(subtitle_item[0][0])
         _clip = _clip.with_end(subtitle_item[0][1])
         _clip = _clip.with_duration(duration)
@@ -949,8 +1070,12 @@ def generate_video(
         sub = SubtitlesClip(
             subtitles=subtitle_path, encoding="utf-8", make_textclip=make_textclip
         )
+        subtitle_items = _split_subtitle_items_for_tiktok(
+            subtitle_items=sub.subtitles,
+            max_words_per_screen=int(getattr(params, "subtitle_max_words_per_screen", 8)),
+        )
         text_clips = []
-        for item in sub.subtitles:
+        for item in subtitle_items:
             clip = create_text_clip(subtitle_item=item)
             text_clips.append(clip)
         video_clip = CompositeVideoClip([video_clip, *text_clips])
@@ -990,11 +1115,11 @@ def generate_video(
 
 
 def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
-    # WebUI 在某些二次生成场景下可能传入空素材列表，这里直接返回空结果，避免抛出 NoneType 异常。
+    # Some WebUI regeneration flows may pass an empty material list.
     if not materials:
         return []
 
-    # 仅返回通过预处理校验的素材，避免低分辨率图片继续进入后续的视频合成流程。
+    # Only return materials that pass preprocessing validation.
     valid_materials = []
     local_videos_dir = utils.storage_dir("local_videos", create=True)
 
@@ -1007,9 +1132,8 @@ def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
                 local_videos_dir, material.url
             )
         except ValueError as exc:
-            # local video_source 的素材路径来自 API 参数，必须限制在专用素材目录。
-            # 允许用户传文件名，也兼容历史返回的绝对路径，但不允许逃逸到系统
-            # 其他目录，避免任意文件读取或通过 MoviePy 探测本地敏感文件。
+            # Local material paths come from API input, so they must stay inside
+            # the dedicated material directory before MoviePy opens them.
             logger.warning(
                 f"skip unsafe local material: {material.url}, "
                 f"local_videos_dir: {local_videos_dir}, error: {str(exc)}"
@@ -1017,20 +1141,22 @@ def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
             continue
 
         ext = utils.parse_extension(material_source_path)
+        is_image_material = ext in const.FILE_TYPE_IMAGES
         try:
-            # 图片素材直接按图片方式读取，避免先走 VideoFileClip 误判后触发不稳定的回退分支。
-            if ext in const.FILE_TYPE_IMAGES:
+            # Read image materials directly to avoid unstable video probing fallbacks.
+            if is_image_material:
                 clip, material_source_path = _open_image_clip_with_fallback(
                     material_source_path
                 )
             else:
                 clip = _open_video_clip_quietly(material_source_path)
         except Exception:
-            # 非标准扩展名或探测失败时再回退到图片模式，兼容历史上直接传本地图片路径的情况。
+            # Fall back to image mode for non-standard extensions or probe failures.
             try:
                 clip, material_source_path = _open_image_clip_with_fallback(
                     material_source_path
                 )
+                is_image_material = True
             except Exception as exc:
                 logger.warning(
                     f"skip unreadable local material: {material.url}, error: {str(exc)}"
@@ -1045,9 +1171,9 @@ def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
                 close_clip(clip)
                 continue
 
-            if ext in const.FILE_TYPE_IMAGES:
+            if is_image_material:
                 logger.info(f"processing image: {material_source_path}")
-                # 探测尺寸时已经打开过一次素材，这里先释放探测句柄，再重新创建用于导出的图片 clip。
+                # Release the probe handle before creating the export clip.
                 close_clip(clip)
                 # Create an image clip and set its duration to 3 seconds
                 clip = (
@@ -1076,8 +1202,9 @@ def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
                 material.url = video_file
                 logger.success(f"image processed: {video_file}")
             else:
-                # 普通视频素材只需要读取尺寸做校验，校验完成后立即释放句柄即可。
+                # Store the resolved absolute path so the renderer can open it later.
                 close_clip(clip)
+                material.url = material_source_path
         except Exception:
             close_clip(clip)
             raise

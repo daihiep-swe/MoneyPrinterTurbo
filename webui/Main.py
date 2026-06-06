@@ -123,7 +123,8 @@ def get_all_fonts():
     for root, dirs, files in os.walk(font_dir):
         for file in files:
             if file.endswith(".ttf") or file.endswith(".ttc"):
-                fonts.append(file)
+                font_path = os.path.join(root, file)
+                fonts.append(os.path.relpath(font_path, font_dir).replace("\\", "/"))
     fonts.sort()
     return fonts
 
@@ -596,9 +597,18 @@ with left_panel:
         for code in support_locales:
             video_languages.append((code, code))
 
+        saved_video_language = config.ui.get("video_language", "")
+        if not saved_video_language and st.session_state["ui_language"] == "vi":
+            saved_video_language = "vi-VN"
+        saved_video_language_index = 0
+        for i, (_, code) in enumerate(video_languages):
+            if code == saved_video_language:
+                saved_video_language_index = i
+                break
+
         selected_index = st.selectbox(
             tr("Script Language"),
-            index=0,
+            index=saved_video_language_index,
             options=range(
                 len(video_languages)
             ),  # Use the index as the internal option value
@@ -607,6 +617,7 @@ with left_panel:
             ],  # The label is displayed to the user
         )
         params.video_language = video_languages[selected_index][1]
+        config.ui["video_language"] = params.video_language
 
         with st.expander(tr("Advanced Script Settings"), expanded=False):
             params.paragraph_number = st.slider(
