@@ -1,18 +1,17 @@
 import json
 import logging
 import re
-import requests
 from typing import List
 
 from loguru import logger
-from openai import AzureOpenAI, OpenAI
-from openai.types.chat import ChatCompletion
+from openai import OpenAI
 
 from app.config import config
 
 _max_retries = 5
-_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-_DEPRECATED_GEMINI_MODELS = {"gemini-pro", "gemini-1.0-pro"}
+_FIXED_LLM_PROVIDER = "openai"
+_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+_OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 MIN_SCRIPT_PARAGRAPH_NUMBER = 1
 MAX_SCRIPT_PARAGRAPH_NUMBER = 10
 MAX_SCRIPT_PROMPT_LENGTH = 2000
@@ -60,9 +59,9 @@ def _normalize_text_response(content, llm_provider: str) -> str:
             f"[{llm_provider}] returned non-text content: {type(content).__name__}"
         )
 
-    # MiniMax M3、DeepSeek R1 这类 reasoning 模型可能会把内部推理包在
-    # `<think>...</think>` 中返回。视频脚本和关键词只需要最终可朗读文本，
-    # 如果不在服务层统一清理，WebUI、字幕和配音都会把思考过程当正文处理。
+    # Some reasoning models may return internal reasoning wrapped in
+    # `<think>...</think>`. 视频脚本和关键词只需要最终可朗读文本，
+    # 如果不在服务层统一清理，字幕和配音都会把思考过程当正文处理。
     content = _THINK_BLOCK_RE.sub("", content)
     content = _UNCLOSED_THINK_BLOCK_RE.sub("", content).strip()
     if not content:
@@ -89,467 +88,41 @@ def _extract_chat_completion_text(response, llm_provider: str) -> str:
     return _normalize_text_response(content, llm_provider)
 
 
-def _get_response_field(value, key: str):
-    """兼容 dict 和 SDK 响应对象的字段读取。"""
-    if isinstance(value, dict):
-        return value.get(key)
+def _resolve_openai_chat_config(model_name_override: str = "") -> tuple[str, str, str]:
+    api_key = str(config.app.get("openai_api_key", "") or "").strip()
+    base_url = str(config.app.get("openai_base_url", "") or "").strip()
+    model_name = str(
+        model_name_override or config.app.get("openai_model_name", "") or ""
+    ).strip()
 
-    try:
-        return value[key]
-    except (KeyError, TypeError, AttributeError):
-        return getattr(value, key, None)
+    if not api_key:
+        raise ValueError(
+            "openai: api_key is not set, please set openai_api_key in config.toml."
+        )
+    if not base_url:
+        base_url = _OPENAI_DEFAULT_BASE_URL
+    if not model_name:
+        model_name = _OPENAI_DEFAULT_MODEL
 
-
-def _extract_qwen_generation_text(response) -> str:
-    """
-    从 DashScope Generation 响应中提取文本。
-
-    Qwen 使用 `messages` 调用时返回的是 chat 结构：
-    `output.choices[0].message.content`；旧 completion 形态才会返回
-    `output.text`。这里两个路径都兼容，避免 `output.text` 为 None 时
-    继续 `.replace()` 触发不可诊断的 AttributeError。
-    """
-    output = _get_response_field(response, "output")
-    choices = _get_response_field(output, "choices") if output else None
-    if choices is not None:
-        if not choices:
-            logger.warning("Qwen returned an empty choices list")
-            raise ValueError("[qwen] returned empty choices")
-
-        first_choice = choices[0]
-        message = _get_response_field(first_choice, "message")
-        content = _get_response_field(message, "content") if message else None
-        if content is not None:
-            return _normalize_text_response(content, "qwen")
-
-    text = _get_response_field(output, "text") if output else None
-    return _normalize_text_response(text, "qwen")
+    return api_key, base_url, model_name
 
 
 def _generate_response(prompt: str, model_name_override: str = "") -> str:
     try:
-        content = ""
-        llm_provider = config.app.get("llm_provider", "openai")
-        logger.info(f"llm provider: {llm_provider}")
-        if llm_provider == "g4f":
-            if not config.app.get("enable_g4f", False):
-                raise ValueError(
-                    "g4f provider is disabled by default because it relies on "
-                    "reverse-engineered third-party endpoints. Set enable_g4f=true "
-                    "in config.toml only if you understand and accept the security, "
-                    "reliability, and legal risks."
-                )
-
-            logger.warning(
-                "g4f provider is enabled. This provider may be unstable and carries "
-                "supply-chain and terms-of-service risks. Prefer official providers, "
-                "OpenAI-compatible APIs, LiteLLM, Ollama, or local inference for production."
+        api_key, base_url, model_name = _resolve_openai_chat_config(model_name_override)
+        logger.info(
+            f"llm provider fixed: {_FIXED_LLM_PROVIDER}, model: {model_name}, base_url: {base_url}"
+        )
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        response = client.chat.completions.create(
+            model=model_name, messages=[{"role": "user", "content": prompt}]
+        )
+        if not response:
+            raise Exception(
+                f"[{_FIXED_LLM_PROVIDER}] returned an empty response, "
+                "please check your network connection and try again."
             )
-            try:
-                import g4f
-            except ImportError as e:
-                raise ValueError(
-                    "g4f package is not installed by default. Install the optional "
-                    "dependency with `uv sync --extra g4f` only if you understand "
-                    "and accept the provider risks."
-                ) from e
-
-            model_name = config.app.get("g4f_model_name", "")
-            if not model_name:
-                model_name = "gpt-3.5-turbo-16k-0613"
-            content = g4f.ChatCompletion.create(
-                model=model_name,
-                messages=[{"role": "user", "content": prompt}],
-            )
-        else:
-            api_version = ""  # for azure
-            if llm_provider == "moonshot":
-                api_key = config.app.get("moonshot_api_key")
-                model_name = config.app.get("moonshot_model_name")
-                base_url = "https://api.moonshot.cn/v1"
-            elif llm_provider == "ollama":
-                # api_key = config.app.get("openai_api_key")
-                api_key = "ollama"  # any string works but you are required to have one
-                model_name = config.app.get("ollama_model_name")
-                base_url = config.app.get("ollama_base_url", "")
-                if not base_url:
-                    base_url = config.get_default_ollama_base_url()
-            elif llm_provider == "openai":
-                api_key = config.app.get("openai_api_key")
-                model_name = model_name_override or config.app.get("openai_model_name")
-                base_url = config.app.get("openai_base_url", "")
-                if not base_url:
-                    base_url = "https://api.openai.com/v1"
-            elif llm_provider == "aihubmix":
-                api_key = config.app.get("aihubmix_api_key")
-                model_name = config.app.get("aihubmix_model_name")
-                base_url = config.app.get("aihubmix_base_url", "")
-                # AIHubMix 兼容 OpenAI Chat Completions 协议。这里使用独立
-                # provider 保存合作方的默认网关和推荐模型，避免把推广链接、
-                # 默认模型等合作配置混进普通 OpenAI provider，影响现有用户。
-                if not base_url:
-                    base_url = "https://aihubmix.com/v1"
-                if not model_name:
-                    model_name = "gpt-5.4-mini"
-            elif llm_provider == "oneapi":
-                api_key = config.app.get("oneapi_api_key")
-                model_name = config.app.get("oneapi_model_name")
-                base_url = config.app.get("oneapi_base_url", "")
-            elif llm_provider == "azure":
-                api_key = config.app.get("azure_api_key")
-                model_name = config.app.get("azure_model_name")
-                base_url = config.app.get("azure_base_url", "")
-                api_version = config.app.get("azure_api_version", "2024-02-15-preview")
-            elif llm_provider == "gemini":
-                api_key = config.app.get("gemini_api_key")
-                model_name = config.app.get("gemini_model_name")
-                base_url = config.app.get("gemini_base_url", "")
-                # Gemini 旧模型名已经陆续下线，这里自动兼容历史配置，
-                # 避免用户沿用旧值时直接收到 404。
-                if not model_name:
-                    model_name = _DEFAULT_GEMINI_MODEL
-                elif model_name in _DEPRECATED_GEMINI_MODELS:
-                    logger.warning(
-                        f"gemini model '{model_name}' is deprecated, fallback to '{_DEFAULT_GEMINI_MODEL}'"
-                    )
-                    model_name = _DEFAULT_GEMINI_MODEL
-            elif llm_provider == "grok":
-                api_key = config.app.get("grok_api_key")
-                model_name = config.app.get("grok_model_name")
-                base_url = config.app.get("grok_base_url", "")
-                if not base_url:
-                    base_url = "https://api.x.ai/v1"
-            elif llm_provider == "qwen":
-                api_key = config.app.get("qwen_api_key")
-                model_name = config.app.get("qwen_model_name")
-                base_url = "***"
-            elif llm_provider == "cloudflare":
-                api_key = config.app.get("cloudflare_api_key")
-                model_name = config.app.get("cloudflare_model_name")
-                account_id = config.app.get("cloudflare_account_id")
-                base_url = "***"
-            elif llm_provider == "minimax":
-                api_key = config.app.get("minimax_api_key")
-                model_name = config.app.get("minimax_model_name")
-                base_url = config.app.get("minimax_base_url", "")
-                if not base_url:
-                    base_url = "https://api.minimax.io/v1"
-            elif llm_provider == "mimo":
-                api_key = config.app.get("mimo_api_key")
-                model_name = config.app.get("mimo_model_name")
-                base_url = config.app.get("mimo_base_url", "")
-                # Xiaomi MiMo 官方文档说明其兼容 OpenAI Chat Completions 协议。
-                # 这里使用独立 provider 保存默认地址和模型名，用户不用把 MiMo
-                # 当作 OpenAI 自定义 base_url 配置，也便于后续继续接入 MiMo
-                # 多模态或 TTS 能力时保持边界清晰。
-                if not base_url:
-                    base_url = "https://api.xiaomimimo.com/v1"
-                if not model_name:
-                    model_name = "mimo-v2.5-pro"
-            elif llm_provider == "deepseek":
-                api_key = config.app.get("deepseek_api_key")
-                model_name = config.app.get("deepseek_model_name")
-                base_url = config.app.get("deepseek_base_url")
-                if not base_url:
-                    base_url = "https://api.deepseek.com"
-            elif llm_provider == "modelscope":
-                api_key = config.app.get("modelscope_api_key")
-                model_name = config.app.get("modelscope_model_name")
-                base_url = config.app.get("modelscope_base_url")
-                if not base_url:
-                    base_url = "https://api-inference.modelscope.cn/v1/"
-            elif llm_provider == "ernie":
-                api_key = config.app.get("ernie_api_key")
-                secret_key = config.app.get("ernie_secret_key")
-                base_url = config.app.get("ernie_base_url")
-                model_name = "***"
-                if not secret_key:
-                    raise ValueError(
-                        f"{llm_provider}: secret_key is not set, please set it in the config.toml file."
-                    )
-            elif llm_provider == "pollinations":
-                try:
-                    base_url = config.app.get("pollinations_base_url", "")
-                    if not base_url:
-                        base_url = "https://text.pollinations.ai/openai"
-                    model_name = config.app.get("pollinations_model_name", "openai-fast")
-                   
-                    # Prepare the payload
-                    payload = {
-                        "model": model_name,
-                        "messages": [
-                            {"role": "user", "content": prompt}
-                        ],
-                        "seed": 101  # Optional but helps with reproducibility
-                    }
-                    
-                    # Optional parameters if configured
-                    if config.app.get("pollinations_private"):
-                        payload["private"] = True
-                    if config.app.get("pollinations_referrer"):
-                        payload["referrer"] = config.app.get("pollinations_referrer")
-                    
-                    headers = {
-                        "Content-Type": "application/json"
-                    }
-                    
-                    # Make the API request
-                    response = requests.post(base_url, headers=headers, json=payload)
-                    response.raise_for_status()
-                    result = response.json()
-                    
-                    if result and "choices" in result and len(result["choices"]) > 0:
-                        content = result["choices"][0]["message"]["content"]
-                        return _normalize_text_response(content, llm_provider)
-                    else:
-                        raise Exception(f"[{llm_provider}] returned an invalid response format")
-                        
-                except requests.exceptions.RequestException as e:
-                    raise Exception(f"[{llm_provider}] request failed: {str(e)}")
-                except Exception as e:
-                    raise Exception(f"[{llm_provider}] error: {str(e)}")
-
-            elif llm_provider == "litellm":
-                model_name = config.app.get("litellm_model_name")
-
-            if llm_provider not in ["pollinations", "ollama", "litellm"]:  # Skip validation for providers that don't require API key
-                if not api_key:
-                    raise ValueError(
-                        f"{llm_provider}: api_key is not set, please set it in the config.toml file."
-                    )
-                if not model_name:
-                    raise ValueError(
-                        f"{llm_provider}: model_name is not set, please set it in the config.toml file."
-                    )
-                if not base_url and llm_provider not in ["gemini"]:
-                    raise ValueError(
-                        f"{llm_provider}: base_url is not set, please set it in the config.toml file."
-                    )
-
-            if llm_provider == "qwen":
-                import dashscope
-                from dashscope.api_entities.dashscope_response import GenerationResponse
-
-                dashscope.api_key = api_key
-                response = dashscope.Generation.call(
-                    model=model_name, messages=[{"role": "user", "content": prompt}]
-                )
-                if response:
-                    if isinstance(response, GenerationResponse):
-                        status_code = response.status_code
-                        if status_code != 200:
-                            raise Exception(
-                                f'[{llm_provider}] returned an error response: "{response}"'
-                            )
-
-                        return _extract_qwen_generation_text(response)
-                    else:
-                        raise Exception(
-                            f'[{llm_provider}] returned an invalid response: "{response}"'
-                        )
-                else:
-                    raise Exception(f"[{llm_provider}] returned an empty response")
-
-            if llm_provider == "gemini":
-                import google.generativeai as genai
-
-                if not base_url:
-                    genai.configure(api_key=api_key, transport="rest")
-                else:
-                    genai.configure(api_key=api_key, transport="rest", client_options={'api_endpoint': base_url})
-
-                generation_config = {
-                    "temperature": 0.5,
-                    "top_p": 1,
-                    "top_k": 1,
-                    "max_output_tokens": 2048,
-                }
-
-                safety_settings = [
-                    {
-                        "category": "HARM_CATEGORY_HARASSMENT",
-                        "threshold": "BLOCK_ONLY_HIGH",
-                    },
-                    {
-                        "category": "HARM_CATEGORY_HATE_SPEECH",
-                        "threshold": "BLOCK_ONLY_HIGH",
-                    },
-                    {
-                        "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-                        "threshold": "BLOCK_ONLY_HIGH",
-                    },
-                    {
-                        "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
-                        "threshold": "BLOCK_ONLY_HIGH",
-                    },
-                ]
-
-                model = genai.GenerativeModel(
-                    model_name=model_name,
-                    generation_config=generation_config,
-                    safety_settings=safety_settings,
-                )
-
-                try:
-                    response = model.generate_content(prompt)
-                    candidates = response.candidates
-                    generated_text = candidates[0].content.parts[0].text
-                except (AttributeError, IndexError) as e:
-                    logger.warning(
-                        f"gemini returned invalid response content: {str(e)}"
-                    )
-                    raise ValueError(
-                        f"[{llm_provider}] returned invalid response content"
-                    )
-
-                return _normalize_text_response(generated_text, llm_provider)
-
-            if llm_provider == "cloudflare":
-                response = requests.post(
-                    f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_name}",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are a friendly assistant",
-                            },
-                            {"role": "user", "content": prompt},
-                        ]
-                    },
-                )
-                result = response.json()
-                logger.info(result)
-                return _normalize_text_response(result["result"]["response"], llm_provider)
-
-            if llm_provider == "ernie":
-                response = requests.post(
-                    "https://aip.baidubce.com/oauth/2.0/token", 
-                    params={
-                        "grant_type": "client_credentials",
-                        "client_id": api_key,
-                        "client_secret": secret_key,
-                    }
-                )
-                access_token = response.json().get("access_token")
-                url = f"{base_url}?access_token={access_token}"
-
-                payload = json.dumps(
-                    {
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": 0.5,
-                        "top_p": 0.8,
-                        "penalty_score": 1,
-                        "disable_search": False,
-                        "enable_citation": False,
-                        "response_format": "text",
-                    }
-                )
-                headers = {"Content-Type": "application/json"}
-
-                response = requests.request(
-                    "POST", url, headers=headers, data=payload
-                ).json()
-                return _normalize_text_response(response.get("result"), llm_provider)
-
-            if llm_provider == "litellm":
-                import litellm
-
-                if not model_name:
-                    raise ValueError(
-                        f"{llm_provider}: model_name is not set, please set it in the config.toml file."
-                    )
-
-                response = litellm.completion(
-                    model=model_name,
-                    messages=[{"role": "user", "content": prompt}],
-                    drop_params=True,
-                )
-
-                if not response:
-                    raise ValueError(f"[{llm_provider}] returned empty response")
-                if not getattr(response, "choices", None):
-                    raise ValueError(f"[{llm_provider}] returned empty response")
-
-                return _extract_chat_completion_text(response, llm_provider)
-
-            if llm_provider == "azure":
-                # Azure OpenAI SDK 使用 `azure_endpoint` 和 `api_version` 生成专用请求地址，
-                # 不能继续复用下面普通 OpenAI-compatible 的 `base_url` 初始化逻辑。
-                # 这里在 Azure 分支内完成请求并立即返回，避免客户端被后续 fallback
-                # 覆盖，导致用户配置的 Azure 凭证通过校验但实际请求没有被使用。
-                logger.info(f"requesting azure chat completion, model: {model_name}")
-                client = AzureOpenAI(
-                    api_key=api_key,
-                    api_version=api_version,
-                    azure_endpoint=base_url,
-                )
-                response = client.chat.completions.create(
-                    model=model_name, messages=[{"role": "user", "content": prompt}]
-                )
-                if response:
-                    if isinstance(response, ChatCompletion):
-                        return _extract_chat_completion_text(response, llm_provider)
-                    else:
-                        raise Exception(
-                            f'[{llm_provider}] returned an invalid response: "{response}", please check your network '
-                            f"connection and try again."
-                        )
-                else:
-                    raise Exception(
-                        f"[{llm_provider}] returned an empty response, please check your network connection and try again."
-                    )
-
-            if llm_provider == "modelscope":
-                content = ''
-                client = OpenAI(
-                    api_key=api_key,
-                    base_url=base_url,
-                )
-                response = client.chat.completions.create(
-                    model=model_name,
-                    messages=[{"role": "user", "content": prompt}],
-                    extra_body={"enable_thinking": False},
-                    stream=True
-                )
-                if response:
-                    for chunk in response:
-                        if not chunk.choices:
-                            continue
-                        delta = chunk.choices[0].delta
-                        if delta and delta.content:
-                            content += delta.content
-                    
-                    if not content.strip():
-                        raise ValueError("Empty content in stream response")
-                    
-                    return _normalize_text_response(content, llm_provider)
-                else:
-                    raise Exception(f"[{llm_provider}] returned an empty response")
-
-            else:
-                client = OpenAI(
-                    api_key=api_key,
-                    base_url=base_url,
-                )
-
-            response = client.chat.completions.create(
-                model=model_name, messages=[{"role": "user", "content": prompt}]
-            )
-            if response:
-                if isinstance(response, ChatCompletion):
-                    return _extract_chat_completion_text(response, llm_provider)
-                else:
-                    raise Exception(
-                        f'[{llm_provider}] returned an invalid response: "{response}", please check your network '
-                        f"connection and try again."
-                    )
-            else:
-                raise Exception(
-                    f"[{llm_provider}] returned an empty response, please check your network connection and try again."
-                )
-
-        return _normalize_text_response(content, llm_provider)
+        return _extract_chat_completion_text(response, _FIXED_LLM_PROVIDER)
     except Exception as e:
         return f"Error: {str(e)}"
 
@@ -560,7 +133,7 @@ def _limit_script_text(text: str | None, max_length: int, field_name: str) -> st
         return value
 
     # API 层已经用 Pydantic 做长度校验；这里继续兜底，是为了保护
-    # WebUI 或内部服务直接调用 generate_script 时不会把超长提示词发送给模型，
+    # 内部服务直接调用 generate_script 时不会把超长提示词发送给模型，
     # 避免 token 成本异常和请求失败。
     logger.warning(
         f"{field_name} is too long and will be truncated to {max_length} characters."
@@ -575,7 +148,7 @@ def _normalize_script_paragraph_number(paragraph_number: int | None) -> int:
         value = MIN_SCRIPT_PARAGRAPH_NUMBER
 
     if value < MIN_SCRIPT_PARAGRAPH_NUMBER or value > MAX_SCRIPT_PARAGRAPH_NUMBER:
-        # WebUI 和 API 都会限制范围；这里兜底处理内部调用，避免异常参数直接扩大
+        # API 会限制范围；这里兜底处理内部调用，避免异常参数直接扩大
         # LLM 生成成本或生成空结果。
         logger.warning(
             "script paragraph_number is out of range and will be clamped: "
@@ -678,7 +251,6 @@ def generate_script(
             else:
                 logging.error("gpt returned an empty response")
 
-            # g4f may return an error message
             if final_script and "当日额度已消耗完" in final_script:
                 raise ValueError(final_script)
 
@@ -727,7 +299,9 @@ Please note that you must use English for generating video search terms; Chinese
 
     search_terms = []
     response = ""
-    search_terms_model_name = str(config.app.get("openai_search_terms_model_name", "") or "").strip()
+    search_terms_model_name = str(
+        config.app.get("openai_search_terms_model_name", "") or ""
+    ).strip()
     for i in range(_max_retries):
         try:
             response = _generate_response(prompt, model_name_override=search_terms_model_name)
@@ -826,8 +400,8 @@ def _limit_social_text(text: str | None, max_length: int, field_name: str) -> st
     if len(value) <= max_length:
         return value
 
-    # API 层会限制长度；这里继续兜底，是为了保护内部调用或未来 WebUI
-    # 直接调用时不会把超长内容发送给模型，避免 token 成本异常。
+    # API 层会限制长度；这里继续兜底，是为了保护内部调用时不会把超长内容
+    # 发送给模型，避免 token 成本异常。
     logger.warning(
         f"{field_name} is too long and will be truncated to {max_length} characters."
     )

@@ -31,8 +31,8 @@ _MIMO_DEFAULT_BASE_URL = "https://api.xiaomimimo.com/v1"
 _MIMO_DEFAULT_TTS_MODEL = "mimo-v2.5-tts"
 NO_VOICE_NAME = "no-voice"
 # `none` 是 PR #981 里曾使用过的无配音标识。这里短期兼容这个值，避免
-# 已经手动调用过该分支的 API 用户升级后立即失效；WebUI 和新代码统一使用
-# 更明确的 `no-voice`。
+# 已经手动调用过该分支的 API 用户升级后立即失效；新代码统一使用更明确的
+# `no-voice`。
 _NO_VOICE_ALIASES = {NO_VOICE_NAME, "none"}
 
 
@@ -215,7 +215,7 @@ def is_no_voice(voice_name: str | None) -> bool:
     判断用户是否明确选择了“无配音”模式。
 
     这里刻意不把空字符串当成无配音：空 voice 更可能是配置损坏、旧版本
-    WebUI 状态丢失或接口参数缺失。只有明确的 sentinel 才进入静音分支，
+    旧配置状态丢失或接口参数缺失。只有明确的 sentinel 才进入静音分支，
     这样可以避免把真实错误伪装成正常生成。
     """
     return str(voice_name or "").strip().lower() in _NO_VOICE_ALIASES
@@ -542,7 +542,7 @@ def get_edge_tts_timeout_seconds() -> Union[float, None]:
     背景：
     Edge consumer TTS 在网络不通、服务端限流、voice 与文本语言不匹配等场景下，
     可能长时间卡在 `stream_sync()` 内部，日志只停留在 `start`。这里提供一个
-    默认超时，避免 WebUI 任务长期无反馈。
+    默认超时，避免后台任务长期无反馈。
 
     使用方式：
     - 默认 30 秒，覆盖常见短视频脚本的首包等待时间；
@@ -581,7 +581,7 @@ def _stream_edge_tts_sync_with_timeout(
 
     注意：
     daemon 线程只作为兜底保护使用，最多随 Azure TTS V1 的 3 次重试产生
-    少量残留线程；进程退出时会自动回收。相比 WebUI 任务永久卡住，这是
+    少量残留线程；进程退出时会自动回收。相比后台任务永久卡住，这是
     更可控的失败模式。
     """
     stream_queue = queue.Queue()

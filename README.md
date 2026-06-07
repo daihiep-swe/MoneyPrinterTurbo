@@ -23,9 +23,7 @@
   </sub>
 </p>
 
-<h4>Web界面</h4>
 
-![](docs/webui.jpg)
 
 <h4>API界面</h4>
 
@@ -35,7 +33,6 @@
 
 ## 功能特性 🎯
 
-- [x] 完整的 **MVC架构**，代码 **结构清晰**，易于维护，支持 `API` 和 `Web界面`
 - [x] 支持视频文案 **AI自动生成**，也可以**自定义文案**
 - [x] 支持多种 **高清视频** 尺寸
   - [x] 竖屏 9:16，`1080x1920`
@@ -140,7 +137,6 @@
 git clone https://github.com/harry0703/MoneyPrinterTurbo.git
 ```
 
-#### ② 修改配置文件（可选，建议启动后也可以在 WebUI 里面配置）
 
 - 将 `config.example.toml` 文件复制一份，命名为 `config.toml`
 - 按照 `config.toml` 文件中的说明，配置好 `pexels_api_keys` 和 `llm_provider`，并根据 llm_provider 对应的服务商，配置相关的
@@ -165,9 +161,7 @@ docker-compose up
 
 > 注意：最新版的docker安装时会自动以插件的形式安装docker compose，启动命令调整为docker compose up
 
-#### ② 访问Web界面
 
-打开浏览器，访问 http://127.0.0.1:8501
 
 #### ③ 访问API文档
 
@@ -205,30 +199,23 @@ pip install -r requirements.txt
 - `uv.lock` 是锁文件，建议默认执行 `uv sync --frozen`
 - `requirements.txt` 仅保留给旧的 `pip` 安装方式兼容使用
 
-#### ② 启动Web界面 🌐
 
 注意需要到 MoneyPrinterTurbo 项目 `根目录` 下执行以下命令
 
 ###### Windows
 
 ```powershell
-.\webui.bat
 ```
 
-在 CMD 中也可以执行 `webui.bat`。
-`webui.bat` 会优先使用项目 `.venv` 或一键包内置 Python；如果没有找到项目 Python，但已安装 `uv`，会自动切换为 `uv run streamlit`。
-如需允许局域网内其他设备访问 WebUI，可以先执行 `set MPT_WEBUI_HOST=0.0.0.0`，再运行 `webui.bat`。
 
 ###### MacOS or Linux
 
 ```shell
-uv run streamlit run ./webui/Main.py --browser.gatherUsageStats=False
 ```
 
 如果你已经手动激活了虚拟环境，也可以直接执行：
 
 ```shell
-sh webui.sh
 ```
 
 启动后，会自动打开浏览器（如果打开是空白，建议换成 **Chrome** 或者 **Edge** 打开）
@@ -236,13 +223,11 @@ sh webui.sh
 #### ③ 启动API服务 🚀
 
 ```shell
-uv run python main.py
 ```
 
 如果你已经手动激活了虚拟环境，也可以直接执行：
 
 ```shell
-python main.py
 ```
 
 ## 特别感谢 🙏
@@ -267,9 +252,7 @@ python main.py
 
 所有支持的声音列表，可以查看：[声音列表](./docs/voice-list.txt)
 
-默认 TTS 服务是 **Edge TTS**（免费，不需要 API Key）。在 WebUI 中它显示为 **“Azure TTS V1”**，两者指的是同一个免费服务。你可以在 `config.toml` 中设置 `voice_name`，也可以直接在 WebUI 的声音下拉框中选择。
 
-> **说明：** WebUI 中的 “Azure TTS V1”（Edge TTS，免费）和 “Azure TTS V2”（付费 Azure Speech SDK）是两个不同选项，只有 V2 需要配置 Azure API Key。
 
 如果你希望使用质量更高的 **Azure TTS V2** 声音，需要在 `config.toml` 中配置 Azure Speech 凭据：
 

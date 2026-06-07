@@ -113,15 +113,6 @@ def song_dir(sub_dir: str = ""):
     return d
 
 
-def public_dir(sub_dir: str = ""):
-    d = resource_dir("public")
-    if sub_dir:
-        d = os.path.join(d, sub_dir)
-    if not os.path.exists(d):
-        os.makedirs(d)
-    return d
-
-
 def get_ffmpeg_binary() -> str:
     """
     解析当前进程应该使用的 FFmpeg 可执行文件。
@@ -295,8 +286,7 @@ def get_system_locale():
 
 @lru_cache(maxsize=None)
 def load_locales(i18n_dir):
-    # WebUI 每次交互都会触发 Streamlit 重新执行脚本，语言文件运行期不会变化，
-    # 因此缓存解析结果，避免反复读取和解析所有 i18n JSON 文件。
+    # 语言文件运行期不会变化，因此缓存解析结果，避免反复读取和解析所有 i18n JSON 文件。
     _locales = {}
     for root, dirs, files in os.walk(i18n_dir):
         for file in files:

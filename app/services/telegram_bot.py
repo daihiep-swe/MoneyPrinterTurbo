@@ -555,44 +555,62 @@ Ví dụ format:
         worker.start()
 
     def _build_params(self, subject: str) -> VideoParams:
-        ui = config.ui
+        task_defaults = config.task_defaults
         app = config.app
         return VideoParams(
             video_subject=subject,
-            video_language=ui.get("video_language", ""),
+            video_language=task_defaults.get("video_language", ""),
             video_source=app.get("video_source", "pexels"),
-            video_aspect=ui.get("video_aspect", "9:16"),
-            video_concat_mode=ui.get("video_concat_mode", "random"),
-            video_transition_mode=ui.get("video_transition_mode", None),
-            video_clip_duration=int(ui.get("video_clip_duration", 5)),
-            video_count=int(ui.get("video_count", 1)),
-            voice_name=ui.get("voice_name", ""),
-            voice_rate=float(ui.get("voice_rate", 1.0)),
-            voice_volume=float(ui.get("voice_volume", 1.0)),
-            bgm_type=ui.get("bgm_type", "random"),
-            bgm_file=ui.get("bgm_file", ""),
-            bgm_volume=float(ui.get("bgm_volume", 0.2)),
-            subtitle_enabled=bool(ui.get("subtitle_enabled", True)),
-            subtitle_position=ui.get("subtitle_position", "bottom"),
-            custom_position=float(ui.get("custom_position", 70.0)),
-            font_name=ui.get("font_name", "STHeitiMedium.ttc"),
-            font_size=int(ui.get("font_size", 60)),
-            text_fore_color=ui.get("text_fore_color", "#FFFFFF"),
-            text_background_color=ui.get("subtitle_background_color", "#000000") if ui.get("subtitle_background_enabled", False) else False,
-            rounded_subtitle_background=bool(ui.get("rounded_subtitle_background", False)),
-            subtitle_shadow_enabled=bool(ui.get("subtitle_shadow_enabled", False)),
-            subtitle_shadow_color=ui.get("subtitle_shadow_color", "#000000"),
-            subtitle_shadow_opacity=float(ui.get("subtitle_shadow_opacity", 0.75)),
-            subtitle_shadow_blur=int(ui.get("subtitle_shadow_blur", 12)),
-            subtitle_shadow_offset_x=int(ui.get("subtitle_shadow_offset_x", 4)),
-            subtitle_shadow_offset_y=int(ui.get("subtitle_shadow_offset_y", 6)),
-            subtitle_pop_animation=bool(ui.get("subtitle_pop_animation", False)),
-            subtitle_max_width_ratio=float(ui.get("subtitle_max_width_ratio", 0.75)),
-            subtitle_max_words_per_screen=int(ui.get("subtitle_max_words_per_screen", 8)),
-            stroke_color=ui.get("stroke_color", "#000000"),
-            stroke_width=float(ui.get("stroke_width", 1.5)),
-            n_threads=int(ui.get("n_threads", 2)),
-            paragraph_number=int(ui.get("paragraph_number", 1)),
+            video_aspect=task_defaults.get("video_aspect", "9:16"),
+            video_concat_mode=task_defaults.get("video_concat_mode", "random"),
+            video_transition_mode=task_defaults.get("video_transition_mode", None),
+            video_clip_duration=int(task_defaults.get("video_clip_duration", 5)),
+            video_count=int(task_defaults.get("video_count", 1)),
+            voice_name=task_defaults.get("voice_name", ""),
+            voice_rate=float(task_defaults.get("voice_rate", 1.0)),
+            voice_volume=float(task_defaults.get("voice_volume", 1.0)),
+            bgm_type=task_defaults.get("bgm_type", "random"),
+            bgm_file=task_defaults.get("bgm_file", ""),
+            bgm_volume=float(task_defaults.get("bgm_volume", 0.2)),
+            subtitle_enabled=bool(task_defaults.get("subtitle_enabled", True)),
+            subtitle_position=task_defaults.get("subtitle_position", "bottom"),
+            custom_position=float(task_defaults.get("custom_position", 70.0)),
+            font_name=task_defaults.get("font_name", "STHeitiMedium.ttc"),
+            font_size=int(task_defaults.get("font_size", 60)),
+            text_fore_color=task_defaults.get("text_fore_color", "#FFFFFF"),
+            text_background_color=task_defaults.get("subtitle_background_color", "#000000")
+            if task_defaults.get("subtitle_background_enabled", False)
+            else False,
+            rounded_subtitle_background=bool(
+                task_defaults.get("rounded_subtitle_background", False)
+            ),
+            subtitle_shadow_enabled=bool(
+                task_defaults.get("subtitle_shadow_enabled", False)
+            ),
+            subtitle_shadow_color=task_defaults.get("subtitle_shadow_color", "#000000"),
+            subtitle_shadow_opacity=float(
+                task_defaults.get("subtitle_shadow_opacity", 0.75)
+            ),
+            subtitle_shadow_blur=int(task_defaults.get("subtitle_shadow_blur", 12)),
+            subtitle_shadow_offset_x=int(
+                task_defaults.get("subtitle_shadow_offset_x", 4)
+            ),
+            subtitle_shadow_offset_y=int(
+                task_defaults.get("subtitle_shadow_offset_y", 6)
+            ),
+            subtitle_pop_animation=bool(
+                task_defaults.get("subtitle_pop_animation", False)
+            ),
+            subtitle_max_width_ratio=float(
+                task_defaults.get("subtitle_max_width_ratio", 0.75)
+            ),
+            subtitle_max_words_per_screen=int(
+                task_defaults.get("subtitle_max_words_per_screen", 8)
+            ),
+            stroke_color=task_defaults.get("stroke_color", "#000000"),
+            stroke_width=float(task_defaults.get("stroke_width", 1.5)),
+            n_threads=int(task_defaults.get("n_threads", 2)),
+            paragraph_number=int(task_defaults.get("paragraph_number", 1)),
         )
 
     def _generate_video_for_topic(self, chat_id: str, subject: str):

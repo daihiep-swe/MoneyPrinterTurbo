@@ -389,7 +389,7 @@ def _open_video_clip_quietly(video_path: str, audio: bool = False) -> VideoFileC
     当前依赖版本的 `FFMPEG_VideoReader` 内部存在 `print(self.infos)` 和
     `print(ffmpeg command)`，读取无音轨的中间视频时会输出
     `audio_found: False`。这只是输入素材 metadata，不代表最终成片没有音频，
-    但会误导 WebUI/终端用户以为生成失败。
+    但会误导调用方以为生成失败。
 
     实现：
     1. 只在打开 VideoFileClip 的短窗口内重定向 stdout；
@@ -782,7 +782,7 @@ def wrap_text(text, max_width, font="Arial", fontsize=60):
 
 
 def _hex_to_rgb(color: str) -> tuple[int, int, int]:
-    # 字幕背景色来自 API/WebUI 参数，可能为空或格式不规范。这里统一只接受
+    # 字幕背景色来自 API 或 Telegram 默认参数，可能为空或格式不规范。这里统一只接受
     # #RRGGBB 形式，非法值回退为黑色，避免 PIL 渲染阶段抛出异常中断任务。
     if isinstance(color, str) and color.startswith("#") and len(color) == 7:
         try:
@@ -1137,7 +1137,7 @@ def generate_video(
 
 
 def preprocess_video(materials: List[MaterialInfo], clip_duration=4):
-    # Some WebUI regeneration flows may pass an empty material list.
+    # API and Telegram regeneration flows may pass an empty material list.
     if not materials:
         return []
 

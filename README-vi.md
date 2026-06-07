@@ -23,9 +23,7 @@ phụ đề và nhạc nền, sau đó tổng hợp thành một video ngắn đ
   </sub>
 </p>
 
-### WebUI
 
-![](docs/webui-en.jpg)
 
 ### Giao diện API
 
@@ -35,7 +33,6 @@ phụ đề và nhạc nền, sau đó tổng hợp thành một video ngắn đ
 
 ## Tính năng 🎯
 
-- [x] Kiến trúc **MVC** đầy đủ, mã nguồn có cấu trúc rõ ràng, dễ bảo trì, hỗ trợ cả `API` và `giao diện Web`
 - [x] Hỗ trợ **AI tạo kịch bản video**, đồng thời cho phép dùng **kịch bản tùy chỉnh**
 - [x] Hỗ trợ nhiều tỷ lệ video **độ phân giải cao**
   - [x] Dọc 9:16, `1080x1920`
@@ -160,9 +157,7 @@ docker-compose up
 
 > Lưu ý: Docker phiên bản mới thường tự cài Docker Compose dưới dạng plugin, khi đó lệnh khởi động có thể đổi thành `docker compose up`
 
-#### ② Truy cập giao diện Web
 
-Mở trình duyệt và truy cập http://127.0.0.1:8501
 
 #### ③ Truy cập giao diện API
 
@@ -195,30 +190,23 @@ Ghi chú:
 - `uv.lock` cố định môi trường đã resolve, nên mặc định khuyến nghị dùng `uv sync --frozen`.
 - `requirements.txt` chỉ được giữ lại cho cách cài legacy bằng `pip`.
 
-#### ② Khởi chạy giao diện Web 🌐
 
 Lưu ý cần chạy các lệnh dưới đây trong `thư mục gốc` của dự án MoneyPrinterTurbo.
 
 ###### Windows
 
 ```powershell
-.\webui.bat
 ```
 
-Cũng có thể chạy `webui.bat` trong CMD.
-`webui.bat` ưu tiên dùng `.venv` của dự án hoặc Python đóng gói kèm bản portable. Nếu không tìm thấy Python của dự án nhưng có `uv`, script sẽ tự fallback sang `uv run streamlit`.
-Để các thiết bị khác trong LAN truy cập WebUI, chạy `set MPT_WEBUI_HOST=0.0.0.0` trước khi chạy `webui.bat`.
 
 ###### macOS hoặc Linux
 
 ```shell
-uv run streamlit run ./webui/Main.py --browser.gatherUsageStats=False
 ```
 
 Nếu đã kích hoạt môi trường ảo thủ công, bạn vẫn có thể chạy:
 
 ```shell
-sh webui.sh
 ```
 
 Sau khi khởi chạy, trình duyệt sẽ tự mở.
@@ -226,13 +214,11 @@ Sau khi khởi chạy, trình duyệt sẽ tự mở.
 #### ③ Khởi chạy dịch vụ API 🚀
 
 ```shell
-uv run python main.py
 ```
 
 Nếu đã kích hoạt môi trường ảo thủ công, bạn vẫn có thể chạy:
 
 ```shell
-python main.py
 ```
 
 ## Cảm ơn đặc biệt 🙏
@@ -259,9 +245,7 @@ Picwish tập trung vào **xử lý hình ảnh**, cung cấp nhiều **công c�
 
 Danh sách tất cả giọng nói được hỗ trợ có thể xem tại đây: [Voice List](./docs/voice-list.txt)
 
-Provider TTS mặc định là **Edge TTS** (miễn phí, không cần API key). Trong WebUI, nó hiển thị là **"Azure TTS V1"**; đây là cùng một cơ chế. Để đổi giọng, đặt `voice_name` trong `config.toml` hoặc chọn trong dropdown giọng nói của WebUI.
 
-> **Lưu ý:** "Azure TTS V1" (Edge TTS, miễn phí) và "Azure TTS V2" (Azure Speech SDK trả phí) là hai lựa chọn khác nhau trong WebUI. Chỉ V2 cần Azure API key.
 
 Để dùng giọng **Azure TTS V2** chất lượng cao hơn, hãy cấu hình thông tin Azure Speech trong `config.toml`:
 

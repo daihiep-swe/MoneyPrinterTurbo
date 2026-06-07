@@ -152,7 +152,7 @@ def save_config():
         _cfg["app"] = app
         _cfg["azure"] = azure
         _cfg["siliconflow"] = siliconflow
-        _cfg["ui"] = ui
+        _cfg["task_defaults"] = task_defaults
         f.write(toml.dumps(_cfg))
 
 
@@ -162,12 +162,9 @@ whisper = _cfg.get("whisper", {})
 proxy = _cfg.get("proxy", {})
 azure = _cfg.get("azure", {})
 siliconflow = _cfg.get("siliconflow", {})
-ui = _cfg.get(
-    "ui",
-    {
-        "hide_log": False,
-    },
-)
+task_defaults = _cfg.get("task_defaults") or {
+    "hide_log": False,
+}
 
 hostname = socket.gethostname()
 
