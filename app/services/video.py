@@ -64,10 +64,28 @@ class SubClippedVideoClip:
 
 
 audio_codec = "aac"
-# Docker 里的 ffmpeg/AAC 组合在默认配置下更容易出现音频质量波动，
-# 这里显式抬高音频码率，避免成片阶段因为默认值过低而引入明显失真。
-audio_bitrate = "192k"
+# TikTok-friendly export defaults: H.264 MP4, 1080x1920, 30fps, AAC audio.
+# Use a stable bitrate range so TikTok has less work to transcode and the upload
+# keeps visual detail after platform compression.
+audio_bitrate = "256k"
 fps = 30
+video_bitrate = "12000k"
+_TIKTOK_FFMPEG_PARAMS = [
+    "-pix_fmt",
+    "yuv420p",
+    "-profile:v",
+    "high",
+    "-level",
+    "4.2",
+    "-preset",
+    "medium",
+    "-movflags",
+    "+faststart",
+    "-maxrate",
+    "15000k",
+    "-bufsize",
+    "30000k",
+]
 _BGM_EXTENSIONS = (".mp3",)
 _DEFAULT_VIDEO_CODEC = "libx264"
 _SUPPORTED_VIDEO_CODECS = (
@@ -634,6 +652,8 @@ def combine_videos(
                 clip,
                 clip_file,
                 codec=_get_configured_video_codec(),
+                bitrate=video_bitrate,
+                ffmpeg_params=_TIKTOK_FFMPEG_PARAMS,
                 logger=None,
                 fps=fps,
             )
@@ -1102,9 +1122,11 @@ def generate_video(
         video_clip,
         output_file=output_file,
         codec=_get_configured_video_codec(),
+        bitrate=video_bitrate,
         audio_codec=audio_codec,
         audio_fps=output_audio_fps,
         audio_bitrate=audio_bitrate,
+        ffmpeg_params=_TIKTOK_FFMPEG_PARAMS,
         temp_audiofile_path=output_dir,
         threads=params.n_threads or 2,
         logger=None,
